@@ -7,8 +7,30 @@ Release notes on GitHub are taken from the matching section here.
 
 ### Changed
 
+- On ARM64, Nightcap runs Roblox 2.748.1527, the same version as x86-64, and new installs start on it.
+  Before, ARM64 stayed on 2.742.
+- Session logs show the error text of failed Roblox web requests (4xx and 5xx) under Roblox's own
+  `HttpTraceError` line, so a refused action such as blocking a player says why. Each text is logged once.
 - `scripts/auto_update_roblox.sh` downloads its fallback Roblox version from APKPure like every other
   download, instead of a pinned Uptodown copy.
+
+### Fixed
+
+- Blocking and unblocking players works when Nightcap has no saved `RBXEventTrackerV2` cookie. Roblox refused
+  those requests with "BrowserTrackerID is missing or invalid"; Nightcap now sends its browser tracker.
+- Games that size their UI by screen size, such as Racket Rivals, no longer show a tiny phone layout. Nightcap
+  reported a 9-inch screen; it now reports the monitor's size at 96 dpi.
+- With Vulkan on NVIDIA, resizing the window no longer freezes for about 22 seconds each time on setups
+  where the driver is slow to destroy the old swapchain. Nightcap now waits at most 100 ms for a destroy
+  and finishes slow ones in the background, so the first resize no longer freezes either. Quick resizes
+  and window rebuilds no longer wait for those background destroys.
+- On FreeBSD, Roblox downloads no longer fail with "error adding trust anchors" in a Fedora userspace.
+- On FreeBSD, sound plays through `/dev/dsp` without an `asound.conf`, once `alsa-plugins-oss` is installed
+  in the Linux userspace. An existing `~/.asoundrc` or `/etc/asound.conf` is still used.
+- On FreeBSD, Nightcap warns when `/compat/linux/home/USER` is a separate folder, which splits its data and
+  breaks shader loading, and shows the `nullfs` mount that fixes it.
+- On FreeBSD, KDE on X11 keeps compositing while Nightcap runs. Nightcap no longer asks X11 to bypass the
+  compositor there; `SDL_VIDEO_X11_NET_WM_BYPASS_COMPOSITOR=1` turns the request back on.
 
 ## [0.5.5] - 2026-11-27
 

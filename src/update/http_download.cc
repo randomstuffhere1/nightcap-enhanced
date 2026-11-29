@@ -295,6 +295,7 @@ bool Configure(CURL* handle, const HttpTransferRequest& request,
   options.connect_timeout_ms = request.connect_timeout_ms;
   options.timeout_ms = request.transfer_timeout_ms;
   options.follow_redirects = false;
+  options.ca_bundle = request.ca_bundle.string();
   return net::ApplyTransportOptions(handle, options) == CURLE_OK &&
          curl_easy_setopt(handle, CURLOPT_URL, std::string(url).c_str()) ==
              CURLE_OK &&
@@ -305,9 +306,6 @@ bool Configure(CURL* handle, const HttpTransferRequest& request,
                           request.low_speed_seconds) == CURLE_OK &&
          curl_easy_setopt(handle, CURLOPT_ERRORBUFFER, error_buffer->data()) ==
              CURLE_OK &&
-         (request.ca_bundle.empty() ||
-          curl_easy_setopt(handle, CURLOPT_CAINFO, request.ca_bundle.c_str()) ==
-              CURLE_OK) &&
          (headers == nullptr ||
           curl_easy_setopt(handle, CURLOPT_HTTPHEADER, headers) == CURLE_OK);
 }

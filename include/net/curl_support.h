@@ -134,6 +134,9 @@ struct TransportOptions {
   // host, so redirect following is opt-in rather than always on.
   bool follow_redirects = true;
   long maximum_redirects = 5;
+  // A trust store for this transfer only. Empty means MOCKTAIL_CA_BUNDLE, then
+  // the host's own bundle when one is readable.
+  std::string ca_bundle;
 };
 
 // Applies the transport baseline that every caller in this tree already set by
@@ -144,8 +147,9 @@ struct TransportOptions {
 //   * CURLOPT_NOSIGNAL, because these transfers run on threads that must not
 //     take signals.
 //   * Transparent gzip.
-//   * MOCKTAIL_CA_BUNDLE when configured, which is how a user points the client
-//     at a custom trust store.
+//   * A trust store, in this order: the per-transfer ca_bundle,
+//     MOCKTAIL_CA_BUNDLE when configured, which is how a user points the client
+//     at a custom trust store, then the host's own bundle when one is readable.
 //
 // Returns CURLE_OK when every option was accepted.
 CURLcode ApplyTransportOptions(CURL* handle, const TransportOptions& options);

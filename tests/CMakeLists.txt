@@ -399,6 +399,13 @@ target_link_libraries(roblox_sky_hook_test PRIVATE
   GTest::gtest_main
 )
 
+add_executable(roblox_http_failure_body_hook_test
+  roblox_http_failure_body_hook_test.cc)
+target_link_libraries(roblox_http_failure_body_hook_test PRIVATE
+  Mocktail::Runtime
+  GTest::gtest_main
+)
+
 add_executable(running_instance_test running_instance_test.cc)
 target_link_libraries(running_instance_test PRIVATE
   Mocktail::Runtime
@@ -915,6 +922,17 @@ target_include_directories(vulkan_object_reuse_test PRIVATE
 target_link_libraries(vulkan_object_reuse_test PRIVATE GTest::gtest_main
   Vulkan::Headers)
 mocktail_apply_compile_options(vulkan_object_reuse_test)
+
+add_executable(swapchain_retirement_test
+  swapchain_retirement_test.cc
+  ${PROJECT_SOURCE_DIR}/src/graphics/swapchain_retirement.cc
+)
+target_include_directories(swapchain_retirement_test PRIVATE
+  ${PROJECT_SOURCE_DIR}/include
+)
+target_link_libraries(swapchain_retirement_test PRIVATE GTest::gtest_main
+  Vulkan::Headers)
+mocktail_apply_compile_options(swapchain_retirement_test)
 
 add_executable(deferred_teardown_test
   deferred_teardown_test.cc
@@ -1481,6 +1499,28 @@ target_link_libraries(libc_shim_test PRIVATE
   GTest::gtest_main
 )
 
+add_executable(host_ca_bundle_test
+  host_ca_bundle_test.cc
+)
+target_include_directories(host_ca_bundle_test PRIVATE ${PROJECT_SOURCE_DIR}/include)
+target_link_libraries(host_ca_bundle_test PRIVATE GTest::gtest_main)
+
+add_executable(linuxulator_alsa_test
+  linuxulator_alsa_test.cc
+)
+target_link_libraries(linuxulator_alsa_test PRIVATE
+  mocktail_runtime
+  GTest::gtest_main
+)
+
+add_executable(linuxulator_home_test
+  linuxulator_home_test.cc
+)
+target_link_libraries(linuxulator_home_test PRIVATE
+  mocktail_runtime
+  GTest::gtest_main
+)
+
 add_executable(asset_manager_test
   asset_manager_test.cc
 )
@@ -1559,6 +1599,7 @@ gtest_discover_tests(asset_overlay_names_test)
 gtest_discover_tests(custom_font_test)
 gtest_discover_tests(roblox_cursor_hook_test)
 gtest_discover_tests(roblox_sky_hook_test)
+gtest_discover_tests(roblox_http_failure_body_hook_test)
 gtest_discover_tests(roblox_mouse_behavior_query_test)
 gtest_discover_tests(cursor_picture_source_test)
 gtest_discover_tests(running_instance_test)
@@ -1631,6 +1672,7 @@ gtest_discover_tests(vulkan_etc2_emulation_test)
 gtest_discover_tests(vulkan_pipeline_cache_test)
 gtest_discover_tests(vulkan_etc2_gpu_emulation_test)
 gtest_discover_tests(deferred_teardown_test)
+gtest_discover_tests(swapchain_retirement_test)
 gtest_discover_tests(vulkan_object_reuse_test)
 gtest_discover_tests(log_redaction_test)
 gtest_discover_tests(vulkan_driver_pin_test)
@@ -1679,6 +1721,9 @@ gtest_discover_tests(bionic_abi_exports_test)
 gtest_discover_tests(bionic_stdio_runtime_test)
 
 gtest_discover_tests(libc_shim_test)
+gtest_discover_tests(host_ca_bundle_test)
+gtest_discover_tests(linuxulator_alsa_test)
+gtest_discover_tests(linuxulator_home_test)
 gtest_discover_tests(discord_rpc_test)
 gtest_discover_tests(luau_codegen_switch_test)
 gtest_discover_tests(asset_manager_test)

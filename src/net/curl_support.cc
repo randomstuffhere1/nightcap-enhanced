@@ -4,6 +4,8 @@
 #include <limits>
 #include <mutex>
 
+#include "compat/host_ca_bundle.h"
+
 namespace mocktail {
 namespace net {
 namespace {
@@ -104,10 +106,18 @@ CURLcode ApplyTransportOptions(CURL* handle, const TransportOptions& options) {
                        options.maximum_redirects) != CURLE_OK) {
     return CURLE_FAILED_INIT;
   }
-  if (const char* ca_bundle = std::getenv("MOCKTAIL_CA_BUNDLE")) {
-    if (curl_easy_setopt(handle, CURLOPT_CAINFO, ca_bundle) != CURLE_OK) {
-      return CURLE_FAILED_INIT;
+  std::string ca_bundle = options.ca_bundle;
+  if (ca_bundle.empty()) {
+    if (const char* override = std::getenv("MOCKTAIL_CA_BUNDLE")) {
+      ca_bundle = override;
     }
+  }
+  if (ca_bundle.empty()) {
+    ca_bundle = compat::FindHostCaBundle();
+  }
+  if (!ca_bundle.empty() &&
+      curl_easy_setopt(handle, CURLOPT_CAINFO, ca_bundle.c_str()) != CURLE_OK) {
+    return CURLE_FAILED_INIT;
   }
   return CURLE_OK;
 }

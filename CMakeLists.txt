@@ -376,6 +376,8 @@ add_library(mocktail_runtime STATIC
   src/runtime/crash_report_policy.cc
   src/runtime/discord_rpc.cc
   src/runtime/https_json.cc
+  src/runtime/linuxulator_alsa.cc
+  src/runtime/linuxulator_home.cc
   src/runtime/device_profile.cc
   src/runtime/engine_pump_rest.cc
   src/runtime/environment.cc
@@ -423,6 +425,8 @@ add_library(mocktail_runtime STATIC
   src/runtime/roblox_code_patch.cc
   src/runtime/roblox_cursor_hook.cc
   src/runtime/roblox_sky_hook.cc
+  src/runtime/roblox_http_failure_body_hook.cc
+  src/platform/log_redaction.cc
   src/runtime/roblox_mouse_behavior_query.cc
   src/runtime/runtime_config.cc
   src/runtime/runtime_config_bootstrap.cc

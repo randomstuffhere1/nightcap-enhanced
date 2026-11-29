@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
@@ -66,6 +67,8 @@
 #include "runtime/roblox_cache.h"
 #include "runtime/android_device_id.h"
 #include "runtime/launch_program.h"
+#include "runtime/linuxulator_alsa.h"
+#include "runtime/linuxulator_home.h"
 #include "runtime/single_instance_lock.h"
 #include "runtime/startup_trace.h"
 #include "runtime/support_bundle.h"
@@ -461,7 +464,9 @@ void ConfigureHostDriverEnvironment() {
     }
   };
   // Bypass X11 compositor redirection to eliminate presentation latency on X11/XWayland.
-  set_if_unset("SDL_VIDEO_X11_NET_WM_BYPASS_COMPOSITOR", "1");
+  set_if_unset("SDL_VIDEO_X11_NET_WM_BYPASS_COMPOSITOR",
+               mocktail::runtime::X11CompositorBypassDefault(
+                   mocktail::runtime::ReadProcVersion()));
   // Allow Adaptive Sync / Variable Refresh Rate (G-Sync/FreeSync) where supported.
   set_if_unset("__GL_VRR_ALLOWED", "1");
   // Expand shader disk cache to 2GB so compiled Vulkan/GL shaders are preserved across runs.
@@ -470,6 +475,50 @@ void ConfigureHostDriverEnvironment() {
   // Avoid busy-spin vblank waits on NVIDIA Linux driver.
   set_if_unset("__GL_YIELD", "USLEEP");
   set_if_unset("__GL_THREADED_OPTIMIZATIONS", "1");
+}
+
+void ConfigureLinuxulatorAudio(const mocktail::runtime::RuntimePaths& paths) {
+  using mocktail::runtime::LinuxulatorAlsaPlan;
+  switch (mocktail::runtime::PlanLinuxulatorAlsa(
+      mocktail::runtime::ReadLinuxulatorAlsaHost())) {
+    case LinuxulatorAlsaPlan::kLeaveAlone:
+      return;
+    case LinuxulatorAlsaPlan::kOssPluginMissing:
+      std::cerr << "  [audio] FreeBSD Linuxulator: no ALSA OSS plugin; install "
+                   "alsa-plugins-oss in the Linux userspace for sound\n";
+      return;
+    case LinuxulatorAlsaPlan::kRouteToOss:
+      break;
+  }
+  std::string error;
+  const std::optional<std::filesystem::path> config =
+      mocktail::runtime::WriteLinuxulatorOssAlsaConfig(paths.cache_root(),
+                                                       &error);
+  if (!config.has_value() ||
+      setenv("ALSA_CONFIG_PATH", config->c_str(), 1) != 0) {
+    std::cerr << "  [audio] FreeBSD Linuxulator: cannot route ALSA to OSS: "
+              << (error.empty() ? std::strerror(errno) : error) << '\n';
+    return;
+  }
+  std::cout << "  [audio] FreeBSD Linuxulator: ALSA plays through /dev/dsp "
+               "using "
+            << config->string() << '\n';
+}
+
+void WarnAboutLinuxulatorShadowHome(
+    const mocktail::runtime::Environment& environment) {
+  const mocktail::runtime::LinuxulatorHomeHost host =
+      mocktail::runtime::ReadLinuxulatorHomeHost();
+  const std::optional<std::string> shadow =
+      mocktail::runtime::FindLinuxulatorShadowHome(host);
+  if (!shadow.has_value()) {
+    return;
+  }
+  const std::string message =
+      mocktail::runtime::LinuxulatorShadowHomeWarning(host.home, *shadow);
+  std::cerr << "  [runtime] WARNING: " << message << '\n';
+  (void)mocktail::runtime::ShowWarningDialog(environment, message,
+                                             "Home folder is split");
 }
 
 void UpdateAppImageMenu(const mocktail::runtime::Environment& environment,
@@ -1004,6 +1053,8 @@ static int RealMain(int argc, char* argv[]) {
                       ? " (EGL/OpenGL ES)"
                       : "")
               << '\n';
+    ConfigureLinuxulatorAudio(paths);
+    WarnAboutLinuxulatorShadowHome(environment);
   }
 
   // Register before starting helper processes or loading the Android payload.
@@ -1466,6 +1517,7 @@ static int RealMain(int argc, char* argv[]) {
       PromptFirstLaunchSignIn(environment, paths, auth_service, http_client,
                               &composition);
     }
+    composition.browser_tracker = browser_tracker_result.tracker_cookie;
     if (!composition) {
       std::cerr << "[FATAL] Typed Roblox authentication preflight failed: "
                 << composition.error;
