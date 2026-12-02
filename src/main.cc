@@ -871,7 +871,7 @@ static int RealMain(int argc, char* argv[]) {
     return EXIT_FAILURE;
   }
   if (command_line.options.mode == mocktail::runtime::CommandMode::kRun &&
-      !mocktail::runtime::ApplyGraphicsLaunchPolicy(runtime_config.config,
+      !mocktail::runtime::ApplyGraphicsLaunchPolicy(&runtime_config.config,
                                                      &command_line_error)) {
     std::cerr << "[FATAL] " << command_line_error << '\n';
     return EXIT_FAILURE;

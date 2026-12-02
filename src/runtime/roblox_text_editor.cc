@@ -297,6 +297,10 @@ Status RobloxTextEditor::UpdateFocusProperties(
   session_.text_input_type = properties.text_input_type;
   session_.return_key_type = properties.return_key_type;
   session_.text_wrapped = properties.text_wrapped;
+  session_.padding_left = properties.padding_left;
+  session_.padding_top = properties.padding_top;
+  session_.padding_right = properties.padding_right;
+  session_.padding_bottom = properties.padding_bottom;
   PublishDisplayLocked(RobloxTextDisplayEvent::kUpdate);
   return Status::Ok();
 }
@@ -340,12 +344,37 @@ RobloxTextEditResult RobloxTextEditor::HandleTextEditing(
 
 RobloxTextEditResult RobloxTextEditor::HandleKey(
     const platform::KeyEvent& event) {
+  const auto scancode = static_cast<SDL_Scancode>(event.scancode);
+  // Read the clipboard before taking mutex_: on Wayland SDL waits on the
+  // owning client's pipe for up to 5 s, and the engine thread needs the
+  // editor meanwhile.
+  std::string clipboard_text;
+  struct ClearClipboardText {
+    std::string* text;
+    ~ClearClipboardText() { SecureClear(text); }
+  } clear_clipboard_text{&clipboard_text};
+  Status clipboard_status = Status::Ok();
+  bool clipboard_read = false;
+  int64_t clipboard_textbox = 0;
+  uint64_t clipboard_generation = 0;
+  if (clipboard_ != nullptr && event.pressed &&
+      ShortcutBit(scancode) == kShortcutPaste &&
+      (event.modifiers & static_cast<uint32_t>(SDL_KMOD_CTRL)) != 0 &&
+      (event.modifiers & static_cast<uint32_t>(SDL_KMOD_ALT)) == 0) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    clipboard_read = snapshot_.focused && !composition_active_;
+    clipboard_textbox = snapshot_.textbox_handle;
+    clipboard_generation = snapshot_.generation;
+  }
+  if (clipboard_read) {
+    clipboard_status = clipboard_->ReadText(&clipboard_text);
+  }
+
   std::lock_guard<std::mutex> lock(mutex_);
   if (!snapshot_.focused) {
     return Result(false, false, false);
   }
 
-  const auto scancode = static_cast<SDL_Scancode>(event.scancode);
   const uint32_t shortcut_bit = ShortcutBit(scancode);
   const bool ctrl_pressed =
       (event.modifiers & static_cast<uint32_t>(SDL_KMOD_CTRL)) != 0;
@@ -390,7 +419,12 @@ RobloxTextEditResult RobloxTextEditor::HandleKey(
     return CopySelectionLocked(false);
   }
   if (shortcut_bit == kShortcutPaste) {
-    return PasteLocked();
+    // Drop text read for a TextBox that lost focus during the read.
+    if (!clipboard_read || snapshot_.textbox_handle != clipboard_textbox ||
+        snapshot_.generation != clipboard_generation) {
+      return Result(true, false, false);
+    }
+    return PasteLocked(clipboard_status, &clipboard_text);
   }
   if (shortcut_bit == kShortcutCut) {
     return CopySelectionLocked(true);
@@ -631,20 +665,15 @@ RobloxTextEditResult RobloxTextEditor::CopySelectionLocked(bool cut) {
   return ReplaceLocked(begin, end, "");
 }
 
-RobloxTextEditResult RobloxTextEditor::PasteLocked() {
-  if (clipboard_ == nullptr) {
-    return Result(true, false, false);
-  }
-  std::string clipboard_text;
-  const Status clipboard_status = clipboard_->ReadText(&clipboard_text);
+RobloxTextEditResult RobloxTextEditor::PasteLocked(
+    const Status& clipboard_status, std::string* clipboard_text) {
   const std::size_t begin = SelectionBeginLocked();
   const std::size_t end = SelectionEndLocked();
-  const bool valid = clipboard_status.ok() && !clipboard_text.empty() &&
-                     clipboard_text.size() <=
+  const bool valid = clipboard_status.ok() && !clipboard_text->empty() &&
+                     clipboard_text->size() <=
                          kMaximumTextBytes - (text_.size() - (end - begin)) &&
-                     Layout(clipboard_text).valid;
+                     Layout(*clipboard_text).valid;
   if (!valid) {
-    SecureClear(&clipboard_text);
     return Result(true, false, false);
   }
   if (paste_interceptor_.valid()) {
@@ -653,15 +682,12 @@ RobloxTextEditResult RobloxTextEditor::PasteLocked() {
     // helper synchronously, so a declined URL cannot fall through afterward.
     const RobloxTextPasteInterceptionResult interception =
         paste_interceptor_.intercept(paste_interceptor_.context,
-                                     clipboard_text);
+                                     *clipboard_text);
     if (interception.handled) {
-      SecureClear(&clipboard_text);
       return Result(true, false, false);
     }
   }
-  RobloxTextEditResult result = ReplaceLocked(begin, end, clipboard_text);
-  SecureClear(&clipboard_text);
-  return result;
+  return ReplaceLocked(begin, end, *clipboard_text);
 }
 
 RobloxTextEditResult RobloxTextEditor::FinishLocked() {
@@ -763,6 +789,10 @@ void RobloxTextEditor::PublishDisplayLocked(RobloxTextDisplayEvent event) {
   update.font = session_.font;
   update.text_input_type = session_.text_input_type;
   update.text_wrapped = session_.text_wrapped;
+  update.padding_left = session_.padding_left;
+  update.padding_top = session_.padding_top;
+  update.padding_right = session_.padding_right;
+  update.padding_bottom = session_.padding_bottom;
   if (event != RobloxTextDisplayEvent::kHide) {
     update.utf8 = text_.data();
     update.utf8_size = text_.size();

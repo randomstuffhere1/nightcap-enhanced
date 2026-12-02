@@ -9,7 +9,7 @@
 
 cmake_minimum_required(VERSION 3.20)
 project(Mocktail
-  VERSION 0.5.5
+  VERSION 0.5.6
   DESCRIPTION "Android Roblox compatibility runtime for Linux"
   LANGUAGES CXX
 )
@@ -483,6 +483,7 @@ target_link_libraries(mocktail_runtime PUBLIC Threads::Threads)
 target_link_libraries(mocktail_runtime PRIVATE
   Mocktail::FailureDialog
   Mocktail::Curl
+  Vulkan::Headers
   OpenSSL::Crypto
   CURL::libcurl
   nlohmann_json::nlohmann_json

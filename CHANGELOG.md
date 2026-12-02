@@ -5,6 +5,8 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+## [0.5.6] - 2026-12-01
+
 ### Changed
 
 - On ARM64, Nightcap runs Roblox 2.748.1527, the same version as x86-64, and new installs start on it.
@@ -13,9 +15,13 @@ Release notes on GitHub are taken from the matching section here.
   `HttpTraceError` line, so a refused action such as blocking a player says why. Each text is logged once.
 - `scripts/auto_update_roblox.sh` downloads its fallback Roblox version from APKPure like every other
   download, instead of a pinned Uptodown copy.
+- The Nix package is named `nightcap`, builds on aarch64, uses current nixpkgs and lists only Linux
+  platforms. Vulkan-Headers moved to 1.4.369.
 
 ### Fixed
 
+- Text typed into Roblox's search bar and other TextBoxes is no longer invisible when Roblox enables
+  `UseUIPaddingInNativeInputs4` (the 19-argument `NativeTextBoxInfo` constructor with UI padding).
 - Blocking and unblocking players works when Nightcap has no saved `RBXEventTrackerV2` cookie. Roblox refused
   those requests with "BrowserTrackerID is missing or invalid"; Nightcap now sends its browser tracker.
 - Games that size their UI by screen size, such as Racket Rivals, no longer show a tiny phone layout. Nightcap
@@ -24,6 +30,21 @@ Release notes on GitHub are taken from the matching section here.
   where the driver is slow to destroy the old swapchain. Nightcap now waits at most 100 ms for a destroy
   and finishes slow ones in the background, so the first resize no longer freezes either. Quick resizes
   and window rebuilds no longer wait for those background destroys.
+- With Vulkan, joining a game no longer freezes for about 44 seconds on laptops where NVIDIA's driver is
+  slow to replace a swapchain (seen with PRIME on X11). Nightcap now gives Roblox its existing swapchain
+  back when it rebuilds one that has not changed, so the driver never replaces it.
+- With Vulkan, Nightcap no longer lands on the slow software renderer (lavapipe) when it cannot pin a GPU
+  driver. If no hardware Vulkan device exists at all, it starts with the OpenGL backend instead of
+  showing a blank window; `VK_DRIVER_FILES` forces Vulkan.
+- Older Intel GPUs (Haswell, Broadwell) get a Vulkan device when both ANV and hasvk are installed.
+  Nightcap also finds GPU drivers on NixOS and in Flatpak, accepts AMDVLK, and skips a GPU passed
+  through to a VM.
+- On AMD and Intel, `DRI_PRIME` and Mesa's GPU choice on laptops with two GPUs work again, and
+  Intel-only Mesa settings are no longer applied to AMD.
+- Pasting into a Roblox TextBox no longer stalls the game while the program that owns the clipboard is
+  slow to answer.
+- On a busy Wayland compositor, or with a Sway or Hyprland window rule, Nightcap no longer quits when the
+  window takes longer than usual to appear.
 - On FreeBSD, Roblox downloads no longer fail with "error adding trust anchors" in a Fedora userspace.
 - On FreeBSD, sound plays through `/dev/dsp` without an `asound.conf`, once `alsa-plugins-oss` is installed
   in the Linux userspace. An existing `~/.asoundrc` or `/etc/asound.conf` is still used.
@@ -31,6 +52,7 @@ Release notes on GitHub are taken from the matching section here.
   breaks shader loading, and shows the `nullfs` mount that fixes it.
 - On FreeBSD, KDE on X11 keeps compositing while Nightcap runs. Nightcap no longer asks X11 to bypass the
   compositor there; `SDL_VIDEO_X11_NET_WM_BYPASS_COMPOSITOR=1` turns the request back on.
+- Nightcap builds on musl systems such as Chimera Linux again.
 
 ## [0.5.5] - 2026-11-27
 
@@ -829,7 +851,8 @@ First Nightcap release, forked from komaruworld/mocktail.
 - The FMOD output-device bridge is optional, so the updater no longer fails without it.
 - The AppImage build no longer fails on stale checksums for the slimmed Arch packages.
 
-[Unreleased]: https://github.com/CoderDayton/nightcap/compare/v0.5.5...HEAD
+[Unreleased]: https://github.com/CoderDayton/nightcap/compare/v0.5.6...HEAD
+[0.5.6]: https://github.com/CoderDayton/nightcap/releases/tag/v0.5.6
 [0.5.5]: https://github.com/CoderDayton/nightcap/releases/tag/v0.5.5
 [0.5.4]: https://github.com/CoderDayton/nightcap/releases/tag/v0.5.4
 [0.5.3]: https://github.com/CoderDayton/nightcap/releases/tag/v0.5.3
