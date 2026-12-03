@@ -298,6 +298,12 @@ updates:
   # Reserved for desktop update integrations. `mocktail_updater` itself never
   # launches another process after changing the active payload.
   launch_after_update: false
+  # String (default: auto): Nightcap's own updates. auto checks GitHub at
+  # most every 6 hours and a nightly AppImage can install a signed update
+  # by itself. notify only checks; off disables scheduled checks.
+  # Settings and the prompt shown when Roblox requires a newer Nightcap can
+  # still check on demand.
+  nightcap: auto
 )yaml";
 
 std::string ErrorMessage(std::string_view action, int error_number) {

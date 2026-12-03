@@ -12,12 +12,11 @@ struct UpdateConfig {
   bool automatic = true;
   bool launch_after_update = false;
   std::string source = "apk-pure";
-  // Hours a successful "latest version" answer stays good for. A launch inside
-  // that window uses the recorded answer instead of asking the provider, which
-  // is most of what the startup preflight costs. 0 asks on every launch.
   // false (the default) lets a launch skip re-hashing a payload whose file
   // identity matches its recorded verification. true re-hashes every time.
   bool reverify_library_on_launch = false;
+  // auto, notify or off.
+  std::string nightcap = "auto";
 };
 
 struct UpdateConfigResult {

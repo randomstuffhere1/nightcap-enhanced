@@ -5,6 +5,37 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+### Fixed
+
+- Crash reports are complete more often. When two threads crash at once, the second waits for the first
+  report instead of cutting it off, and a stack overflow on one of Roblox's threads now leaves a report.
+- A closed pipe or socket, such as the session-log writer exiting, no longer closes Nightcap with no
+  crash report; the write fails and Nightcap carries on.
+- Nightcap no longer quits when it can't start a helper thread, such as under a Flatpak or systemd
+  thread limit. It logs the failure and carries on.
+
+## [0.5.7] - 2026-12-02
+
+### Added
+
+- Nightcap checks this fork's nightly builds every six hours. Nightly AppImages can install signed
+  updates in the background; deb and Fedora rpm users can install them through pkexec. Settings has
+  a new About page with the Nightcap version, Roblox build, update controls and links.
+  `updates.nightcap` (`auto`, `notify` or `off`) controls scheduled checks and installs.
+- Settings is always dark, in neutral greys with one muted violet accent.
+- When Roblox stops letting the installed version join and the newest one fails its test launch with
+  this Nightcap, Nightcap asks to update itself before starting. The AppImage then restarts on the new
+  nightly; a deb or rpm asks to be started again. Updates are checked against a signed `SHA256SUMS`
+  before anything is installed.
+
+### Fixed
+
+- With Vulkan on NVIDIA under Wayland, joining a game no longer crashes when the window changes size
+  during the join. Since 0.5.6, the join left two Vulkan surfaces on the window; Nightcap now keeps one
+  surface for the window and gives it back to Roblox each time.
+- Resizing the window while a game loads no longer sends you back to the home screen. The new size now
+  goes to the game once it has started.
+
 ## [0.5.6] - 2026-12-01
 
 ### Changed
@@ -851,7 +882,8 @@ First Nightcap release, forked from komaruworld/mocktail.
 - The FMOD output-device bridge is optional, so the updater no longer fails without it.
 - The AppImage build no longer fails on stale checksums for the slimmed Arch packages.
 
-[Unreleased]: https://github.com/CoderDayton/nightcap/compare/v0.5.6...HEAD
+[Unreleased]: https://github.com/CoderDayton/nightcap/compare/v0.5.7...HEAD
+[0.5.7]: https://github.com/CoderDayton/nightcap/releases/tag/v0.5.7
 [0.5.6]: https://github.com/CoderDayton/nightcap/releases/tag/v0.5.6
 [0.5.5]: https://github.com/CoderDayton/nightcap/releases/tag/v0.5.5
 [0.5.4]: https://github.com/CoderDayton/nightcap/releases/tag/v0.5.4

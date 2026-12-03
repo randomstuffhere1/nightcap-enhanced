@@ -9,7 +9,7 @@
 
 cmake_minimum_required(VERSION 3.20)
 project(Mocktail
-  VERSION 0.5.6
+  VERSION 0.5.7
   DESCRIPTION "Android Roblox compatibility runtime for Linux"
   LANGUAGES CXX
 )
@@ -319,6 +319,9 @@ add_library(mocktail_update STATIC
   src/update/http_download.cc
   src/update/host_abi_deriver.cc
   src/update/launch_cache.cc
+  src/update/nightcap_install_method.cc
+  src/update/nightcap_release.cc
+  src/update/nightcap_self_update.cc
   src/update/payload_integrity.cc
   src/update/payload_store.cc
   src/update/pinned_apk_provider.cc
@@ -344,9 +347,35 @@ target_link_libraries(mocktail_update PUBLIC
 )
 mocktail_apply_compile_options(mocktail_update)
 
+set(MOCKTAIL_RELEASE_KEY
+  "${PROJECT_SOURCE_DIR}/packaging/release/nightcap-release.pub" CACHE FILEPATH
+  "Ed25519 public key (PEM) that signs each release's SHA256SUMS; without it Nightcap cannot update itself")
+set(_nightcap_release_key "$ENV{NIGHTCAP_RELEASE_PUBLIC_KEY}")
+if(EXISTS "${MOCKTAIL_RELEASE_KEY}")
+  file(READ "${MOCKTAIL_RELEASE_KEY}" _nightcap_release_key)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${MOCKTAIL_RELEASE_KEY}")
+elseif(_nightcap_release_key STREQUAL "")
+  message(STATUS "Nightcap: no release key; self-installation is unavailable in this build")
+endif()
+set(_nightcap_update_version "${PROJECT_VERSION}")
+if(NOT "$ENV{MOCKTAIL_NIGHTLY_BUILD}" STREQUAL "")
+  if(NOT "$ENV{MOCKTAIL_NIGHTLY_BUILD}" MATCHES "^[1-9][0-9]*$")
+    message(FATAL_ERROR "MOCKTAIL_NIGHTLY_BUILD must be a positive integer")
+  endif()
+  set(_nightcap_update_version "nightly.$ENV{MOCKTAIL_NIGHTLY_BUILD}")
+endif()
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/nightcap_release_key.h"
+  CONTENT "#pragma once\ninline constexpr char kNightcapReleasePublicKey[] = R\"key(@_nightcap_release_key@)key\";\n"
+  @ONLY)
+
 add_executable(mocktail_updater src/update/main.cc)
 target_link_libraries(mocktail_updater PRIVATE Mocktail::Update)
+target_include_directories(mocktail_updater PRIVATE
+  "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_compile_definitions(mocktail_updater PRIVATE
+  "MOCKTAIL_PROJECT_VERSION=\"${PROJECT_VERSION}\""
+  "MOCKTAIL_NIGHTCAP_UPDATE_VERSION=\"${_nightcap_update_version}\""
   "MOCKTAIL_DEFAULT_COMPATIBILITY_MANIFEST=\"${MOCKTAIL_DEFAULT_COMPATIBILITY_MANIFEST}\""
   "MOCKTAIL_DEFAULT_SIGNING_TRUST_MANIFEST=\"${MOCKTAIL_DEFAULT_SIGNING_TRUST_MANIFEST}\""
   "MOCKTAIL_DEFAULT_DOWNLOAD_SOURCES_MANIFEST=\"${MOCKTAIL_DEFAULT_DOWNLOAD_SOURCES_MANIFEST}\""

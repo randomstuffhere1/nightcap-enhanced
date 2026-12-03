@@ -1294,6 +1294,34 @@ const std::vector<SettingsPage>& SettingsPages() {
                  {}},
             }},
        }},
+      {"about",
+       "About",
+       "help-about-symbolic",
+       "Other",
+       {
+           {"Updates",
+            {
+                {"nightcap_release",
+                 "Newest nightly",
+                 "",
+                 SettingKind::kNightcapRelease,
+                 {},
+                 "",
+                 {}},
+                {"updates.nightcap",
+                 "Install updates",
+                 "Automatic installs signed nightly AppImage updates. Off "
+                 "disables scheduled checks.",
+                 SettingKind::kChoice,
+                 {
+                     {"auto", "Automatic"},
+                     {"notify", "Tell me"},
+                     {"off", "Off"},
+                 },
+                 "auto",
+                 {}},
+            }},
+       }},
   };
   return pages;
 }
@@ -1637,6 +1665,7 @@ bool SettingsDocument::IsChanged(const Setting& setting) const {
     case SettingKind::kEditor:
     case SettingKind::kFolder:
     case SettingKind::kCache:
+    case SettingKind::kNightcapRelease:
     case SettingKind::kSky:
     case SettingKind::kFont:
     case SettingKind::kCursor:

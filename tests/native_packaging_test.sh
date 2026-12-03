@@ -117,8 +117,12 @@ grep -Fq 'git describe' "${AUR_PKGBUILD}" ||
   Fail 'AUR VCS package does not version from the release tag'
 grep -Fq 'git describe' "${AUR_WORKFLOW}" ||
   Fail 'AUR workflow does not version from the release tag'
+GATE_SCRIPT="$(realpath -- "${ROOT}/scripts/check_release_tag.sh")"
+readonly GATE_SCRIPT
+cmake_version="$(cd "${ROOT}" && bash "${GATE_SCRIPT}" --version)" ||
+  Fail 'release gate cannot read the CMake project VERSION'
 for pkgbuild in "${PKGBUILD}" "${AUR_STABLE_PKGBUILD}" "${AUR_BIN_PKGBUILD}"; do
-  grep -Fqx 'pkgver=0.5.6' "${pkgbuild}" ||
+  grep -Fqx "pkgver=${cmake_version}" "${pkgbuild}" ||
     Fail "package version does not match the release being prepared: ${pkgbuild}"
 done
 
@@ -136,7 +140,7 @@ for expected in \
     'workflow_call:' \
     'workflow_dispatch:' \
     'for package in nightcap nightcap-bin' \
-    '${archive}.sha256' \
+    '/releases/download/${TAG}/SHA256SUMS' \
     'makepkg --printsrcinfo' \
     'secrets.AUR_SSH_PRIVATE_KEY' \
     'ssh://aur@aur.archlinux.org/' \
@@ -290,6 +294,7 @@ for expected in \
     'nightcap-nightly-fc44-aarch64.rpm' \
     'nightcap-nightly-fc45-x86_64.rpm' \
     'nightcap-nightly-fc45-aarch64.rpm' \
+    'scripts/sign_release_checksums.sh "nightly.$GITHUB_RUN_NUMBER" release' \
     'SHA256SUMS'; do
   grep -Fq -- "${expected}" "${WORKFLOW}" ||
     Fail "nightly workflow is missing: ${expected}"
@@ -322,9 +327,17 @@ for expected in \
     'needs: [build, flatpak]' \
     'Nightcap-x86_64.flatpak' \
     'gh release upload' \
+    'release/SHA256SUMS' \
+    'release/SHA256SUMS.sig' \
+    'scripts/sign_release_checksums.sh "$tag" release' \
     'uses: ./.github/workflows/aur-publish.yml'; do
   grep -Fq -- "${expected}" "${RELEASE_WORKFLOW}" ||
     Fail "release workflow is missing: ${expected}"
+done
+
+for expected in 'openssl pkeyutl -sign' 'openssl pkeyutl -verify'; do
+  grep -Fq -- "${expected}" "${ROOT}/scripts/sign_release_checksums.sh" ||
+    Fail "release signing script is missing: ${expected}"
 done
 
 for workflow in "${RELEASE_WORKFLOW}" "${WORKFLOW}" "${BUILD_WORKFLOW}"; do
@@ -365,6 +378,27 @@ VersionGit tag continuous
   Fail 'release tag does not give its own version'
 [[ "$(VersionIn main)" == 0.0.0 ]] ||
   Fail 'a branch does not give the placeholder version'
+
+GateIn() {
+  (cd "${version_repo}" && bash "${GATE_SCRIPT}" "$@") >/dev/null 2>&1
+}
+printf 'project(Nightcap\n  VERSION 0.4.0\n  LANGUAGES CXX\n)\n' \
+  >"${version_repo}/CMakeLists.txt"
+VersionGit add CMakeLists.txt
+VersionGit commit --quiet -m bump
+VersionGit update-ref refs/heads/released HEAD
+GateIn v0.4.0 released ||
+  Fail 'release gate refuses a tag that matches the CMake VERSION on main'
+! GateIn v0.4.1 released ||
+  Fail 'release gate accepts a tag that does not match the CMake VERSION'
+VersionGit commit --quiet --allow-empty -m unmerged
+! GateIn v0.4.0 released ||
+  Fail 'release gate accepts a commit that is not on main'
+grep -Fq -- 'scripts/check_release_tag.sh "$GITHUB_REF_NAME" origin/main' \
+    "${RELEASE_WORKFLOW}" ||
+  Fail 'release workflow does not run the release gate'
+[[ "$(grep -Fcx -- '    needs: [gate]' "${RELEASE_WORKFLOW}")" == 2 ]] ||
+  Fail 'release build and Flatpak jobs do not both wait for the release gate'
 
 grep -Fq 'Ubuntu 26.04+' "${README}" ||
   Fail 'README has no Ubuntu source dependency guide'

@@ -161,8 +161,9 @@ the app menu back at the regular build.
 ## Distribution packages
 
 Each release also carries a DEB, an RPM for each supported Fedora release
-(`fc44`, `fc45`), and a pacman package, with a `.sha256` beside every file on
-the [releases page](https://github.com/CoderDayton/nightcap/releases/latest).
+(`fc44`, `fc45`), and a pacman package, with a `SHA256SUMS` covering
+every package, on the
+[releases page](https://github.com/CoderDayton/nightcap/releases/latest).
 Pick the RPM whose `fc` number matches your Fedora:
 
 ```bash
@@ -178,7 +179,7 @@ Nightcap is in no other distribution repository.
 
 ### Nightly builds
 
-A prerelease called [`nightly`](https://github.com/randomstuffhere1/nightcap/releases/tag/nightly)
+A prerelease called [`nightly`](https://github.com/randomstuffhere1/nightcap-enhanced/releases/tag/nightly)
 carries every artifact built from the same commit. Every push to `main` publishes
 a new one:
 
@@ -190,10 +191,13 @@ a new one:
 | `.deb` | yes | yes |
 | `.rpm` | yes | yes |
 
-Each asset has a `.sha256` beside it, and `SHA256SUMS` lists the lot.
+Each package has a `.sha256` beside it, and `SHA256SUMS` lists them all.
+Check for a new build in **Settings → About**. Self-installation requires a
+signed `SHA256SUMS` from this fork. Nightly AppImages can install signed updates
+in the background if `updates.nightcap` is set to `auto`.
 
 ```bash
-curl -LO https://github.com/randomstuffhere1/nightcap/releases/download/nightly/Nightcap-x86_64.AppImage
+curl -LO https://github.com/randomstuffhere1/nightcap-enhanced/releases/download/nightly/Nightcap-x86_64.AppImage
 chmod +x Nightcap-x86_64.AppImage
 ./Nightcap-x86_64.AppImage
 ```

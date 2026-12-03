@@ -220,6 +220,12 @@ TEST(RuntimeConfigBootstrapTest,
            "# Reserved for desktop update integrations. `mocktail_updater` "
            "itself never\n  # launches another process after changing the "
            "active payload.\n  launch_after_update: false",
+           "# String (default: auto): Nightcap's own updates. auto checks "
+           "GitHub at\n  # most every 6 hours and a nightly AppImage can install "
+           "a signed update\n  # by itself. notify only checks; off disables "
+           "scheduled checks.\n  # Settings and the prompt shown when Roblox "
+           "requires a newer Nightcap can\n  # still check on demand.\n  "
+           "nightcap: auto",
        }) {
     EXPECT_NE(defaults.find(documented_setting), std::string::npos)
         << documented_setting;

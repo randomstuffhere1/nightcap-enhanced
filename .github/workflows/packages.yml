@@ -85,8 +85,9 @@ jobs:
           set -Eeuo pipefail
           published="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/${TAG}" \
             --jq .object.sha 2>/dev/null || true)"
-          assets="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/${TAG}" \
-            --jq '.assets | length' 2>/dev/null || true)"
+          complete="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/${TAG}" \
+            --jq '(.draft == false and (.assets | length) > 0 and
+                  (.body | startswith("<!-- nightcap nightly.")))' 2>/dev/null || true)"
           # A push whose commit already carries the nightly tag exits without
           # rebuilding. A manual run always builds, so the artifacts can be
           # rebuilt and republished without a new commit. So does a re-run of a
@@ -94,7 +95,7 @@ jobs:
           # assets: in both cases the previous publication never finished, and
           # skipping would leave the nightly without its files forever.
           if [[ "$GITHUB_EVENT_NAME" == "push" && "$published" == "$GITHUB_SHA" &&
-                "${GITHUB_RUN_ATTEMPT:-1}" -eq 1 && "${assets:-0}" -gt 0 ]]; then
+                "${GITHUB_RUN_ATTEMPT:-1}" -eq 1 && "$complete" == true ]]; then
             echo 'build=false' >>"$GITHUB_OUTPUT"
             echo "nightly already points at $GITHUB_SHA; nothing to build"
           else
@@ -179,6 +180,13 @@ jobs:
             ls -la
           )
 
+      - name: Sign nightly checksums
+        shell: bash
+        env:
+          NIGHTCAP_RELEASE_SIGNING_KEY: ${{ secrets.NIGHTCAP_RELEASE_SIGNING_KEY }}
+          NIGHTCAP_RELEASE_PUBLIC_KEY: ${{ vars.NIGHTCAP_RELEASE_PUBLIC_KEY }}
+        run: bash scripts/sign_release_checksums.sh "nightly.$GITHUB_RUN_NUMBER" release
+
       - name: Write release notes
         shell: bash
         env:
@@ -188,6 +196,7 @@ jobs:
           previous="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/${TAG}" \
             --jq .object.sha 2>/dev/null || true)"
           {
+            printf '<!-- nightcap nightly.%s -->\n\n' "$GITHUB_RUN_NUMBER"
             printf 'Automated build of `main` at `%s` (%s).\n\n' \
               "${GITHUB_SHA:0:8}" "$(date -u '+%Y-%m-%d %H:%M UTC')"
             # The subject of the commit this nightly was built from. It is
@@ -246,6 +255,13 @@ jobs:
         run: |
           set -Eeuo pipefail
           repo="$GITHUB_REPOSITORY"
+          release="$(gh api "repos/${repo}/releases/tags/${TAG}" 2>/dev/null || true)"
+          published_number="$(jq -r '.body // "" | split("\n")[0]' <<<"$release")"
+          if [[ "$published_number" =~ ^'<!-- nightcap nightly.'([1-9][0-9]*)' -->'$ &&
+                "${BASH_REMATCH[1]}" -gt "$GITHUB_RUN_NUMBER" ]]; then
+            echo 'A newer nightly has already been published; skipping.'
+            exit 0
+          fi
           # A push triggers a run per commit, and the runs are queued rather
           # than run side by side. Only skip when the tag already carries a
           # descendant of this commit, since publishing then would roll the
@@ -270,27 +286,19 @@ jobs:
           # API because `gh release create` refuses a tag that is already
           # there, and a single failed `gh release view` check must not stop
           # the upload.
-          release="$(gh api "repos/${repo}/releases/tags/${TAG}" 2>/dev/null || true)"
           if ! jq -e '.id' >/dev/null 2>&1 <<<"$release"; then
             release="$(gh api -X POST "repos/${repo}/releases" \
               -f tag_name="$TAG" \
               -f target_commitish="$GITHUB_SHA" \
               -f name='Nightcap nightly' \
-              -f body="$(cat nightly-notes.md)" \
               -F prerelease=true \
-              -F draft=false 2>/dev/null || true)"
+              -F draft=true 2>/dev/null || true)"
             # A release another run created between the GET and the POST is
             # not an error: read it back and carry on.
             if ! jq -e '.id' >/dev/null 2>&1 <<<"$release"; then
               release="$(gh api "repos/${repo}/releases/tags/${TAG}")"
             fi
           fi
-          gh api -X PATCH "repos/${repo}/releases/$(jq -r .id <<<"$release")" \
-            -f name='Nightcap nightly' \
-            -f body="$(cat nightly-notes.md)" \
-            -F prerelease=true \
-            -F draft=false >/dev/null
-
           # The assets upload at the same time: the AppImage and the portable
           # tarball are hundreds of megabytes each, and uploading them one
           # after the other makes the release wait for the slowest of them
@@ -328,7 +336,7 @@ jobs:
           # Drop assets left by earlier runs under other names.
           while IFS= read -r asset; do
             case "$asset" in
-              *.sha256)
+              *.sha256|SHA256SUMS.sig)
                 if [[ ! -f "release/$asset" ]]; then
                   gh release delete-asset "$TAG" "$asset" -R "$repo" --yes
                 fi
@@ -340,3 +348,8 @@ jobs:
                 ;;
             esac
           done < <(gh release view "$TAG" -R "$repo" --json assets --jq '.assets[].name')
+          gh api -X PATCH "repos/${repo}/releases/$(jq -r .id <<<"$release")" \
+            -f name='Nightcap nightly' \
+            -f body="$(cat nightly-notes.md)" \
+            -F prerelease=true \
+            -F draft=false >/dev/null
