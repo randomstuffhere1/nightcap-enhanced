@@ -2,6 +2,8 @@
 
 #include <SDL3_ttf/SDL_ttf.h>
 
+#include "runtime/hud_font.h"
+
 namespace mocktail {
 namespace runtime {
 namespace {
@@ -15,7 +17,7 @@ void CloseFonts(std::vector<TTF_Font*>* fonts) {
   }
   TTF_ClearFallbackFonts(fonts->front());
   for (auto iterator = fonts->rbegin(); iterator != fonts->rend(); ++iterator) {
-    TTF_CloseFont(*iterator);
+    CloseTtfFont(*iterator);
   }
   fonts->clear();
 }
@@ -36,7 +38,7 @@ bool TtfFontSet::Open(const std::vector<std::string>& files,
   std::vector<TTF_Font*> opened;
   opened.reserve(files.size());
   for (const std::string& file : files) {
-    TTF_Font* candidate = TTF_OpenFont(file.c_str(), point_size);
+    TTF_Font* candidate = OpenTtfFont(file.c_str(), point_size);
     if (candidate != nullptr) {
       opened.push_back(candidate);
     }

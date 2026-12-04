@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <mutex>
 #include <memory>
 #include <string>
 #include <thread>
@@ -178,6 +179,11 @@ static std::atomic<bool> g_show_window_requested{false};
 // PumpEvents(), which is the only place the quit flag is read.
 static std::atomic<bool> g_quit_requested{false};
 static std::atomic<uint64_t> g_first_present_ticks_ns{0};
+// Event-pump thread only.
+static bool g_first_present_announced = false;
+static std::mutex g_first_present_listener_mutex;
+static FirstPresentListener g_first_present_listener = nullptr;
+static void* g_first_present_listener_context = nullptr;
 static InputPumpPacer g_input_pump_pacer;
 static PresentLifecycleGate g_present_lifecycle;
 static VulkanPresentProgressGate g_vulkan_present_progress_gate;
@@ -1708,6 +1714,16 @@ void MaybeLogProcessSample(std::uint64_t now_ns) {
 
 }  // namespace
 
+void SetFirstPresentListener(FirstPresentListener listener, void* context) {
+  std::lock_guard<std::mutex> lock(g_first_present_listener_mutex);
+  g_first_present_listener = listener;
+  g_first_present_listener_context = context;
+}
+
+void ClearFirstPresentListener() {
+  SetFirstPresentListener(nullptr, nullptr);
+}
+
 void RecordFirstPresentTime(int present_count) {
   if (present_count != 1) {
     return;
@@ -2081,10 +2097,8 @@ bool SwapBuffers() {
         dlsym(RTLD_DEFAULT, "mocktail_text_overlay_query"));
     source.copy = reinterpret_cast<decltype(source.copy)>(
         dlsym(RTLD_DEFAULT, "mocktail_text_overlay_copy"));
-    source.host_query = reinterpret_cast<decltype(source.host_query)>(
-        dlsym(RTLD_DEFAULT, "mocktail_host_overlay_query"));
-    source.host_copy = reinterpret_cast<decltype(source.host_copy)>(
-        dlsym(RTLD_DEFAULT, "mocktail_host_overlay_copy"));
+    source.query_layers = reinterpret_cast<decltype(source.query_layers)>(
+        dlsym(RTLD_DEFAULT, "nightcap_text_overlay_query_layers"));
     g_gles_text_overlay =
         std::make_unique<graphics::GlesTextOverlayCompositor>(source);
   }
@@ -2677,8 +2691,22 @@ void NotifyPointerRecenter() {
   g_platform_event_observer.Notify(event);
 }
 
+// The render thread only records the time; listeners run here, off it.
+void MaybeAnnounceFirstPresent() {
+  if (g_first_present_announced ||
+      g_first_present_ticks_ns.load(std::memory_order_acquire) == 0) {
+    return;
+  }
+  g_first_present_announced = true;
+  std::lock_guard<std::mutex> lock(g_first_present_listener_mutex);
+  if (g_first_present_listener != nullptr) {
+    g_first_present_listener(g_first_present_listener_context);
+  }
+}
+
 bool PumpEvents() {
   ApplyShowWindowRequest();
+  MaybeAnnounceFirstPresent();
   MaybeSynchronizeRestoredFullscreenState();
   MaybeApplyRobloxFullscreenMenuRequest();
   MaybeApplyAndroidFullscreenRequest();
@@ -2979,6 +3007,7 @@ void Shutdown() {
   g_fullscreen_menu_request_gate.Reset();
   g_real_swap_count.store(0, std::memory_order_relaxed);
   g_first_present_ticks_ns.store(0, std::memory_order_relaxed);
+  g_first_present_announced = false;
   g_resize_readiness_gate.reset();
 }
 

@@ -16,15 +16,18 @@
 #include "mocktail/graphics/text_overlay_frame.h"
 #include "runtime/runtime_config.h"
 #include "runtime/server_info.h"
+#include "runtime/server_monitor.h"
 
 namespace mocktail::runtime {
 
 class ServerInfoOverlay final {
  public:
+  // Draws what `monitor` measures; the monitor outlives the overlay.
   // `baseline` is the file as the launch read it, so a save made since then
   // is applied.
   ServerInfoOverlay(
-      OverlayConfig config, std::filesystem::path config_file,
+      ServerMonitor& monitor, OverlayConfig config,
+      std::filesystem::path config_file,
       std::optional<OverlayConfigReloader::Baseline> baseline = std::nullopt);
   ~ServerInfoOverlay();
 
@@ -82,6 +85,7 @@ class ServerInfoOverlay final {
   // seen as a transition.
   bool PresentsAreSteady() const;
 
+  ServerMonitor& monitor_;
   OverlayConfig config_;
   std::filesystem::path config_file_;
   std::optional<OverlayConfigReloader::Baseline> baseline_;
@@ -90,7 +94,6 @@ class ServerInfoOverlay final {
   std::condition_variable wake_;
   bool stopping_ = false;
   bool started_ = false;
-  std::atomic<bool> cancel_lookup_{false};
 
   std::mutex frame_mutex_;
   Content shown_;

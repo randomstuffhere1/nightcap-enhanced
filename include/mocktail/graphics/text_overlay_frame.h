@@ -23,6 +23,8 @@ struct MocktailTextOverlayFrameInfo {
   std::uint64_t rgba_bytes = 0;
 };
 
+inline constexpr std::uint32_t kNightcapTextOverlayMaxLayers = 8;
+
 extern "C" {
 
 // false guarantees no overlay; true still requires a synchronized query.
@@ -30,38 +32,10 @@ bool mocktail_text_overlay_may_present();
 bool mocktail_text_overlay_query(MocktailTextOverlayFrameInfo* frame);
 bool mocktail_text_overlay_copy(std::uint64_t revision, void* rgba,
                                 std::size_t rgba_capacity);
-
-// A second, host-owned layer, composited into the same frame as the one above.
-// It carries what the host itself wants on screen, such as the notice about
-// which region a session's server is in. Keeping it a separate layer rather than
-// part of the text surface means a notice cannot be suppressed by, or suppress,
-// a chat field, and that either can be absent while the other is shown.
-//
-// Pixels are RGBA8, exactly as above: straight (not premultiplied) alpha, so a
-// consumer composites them with alpha-over.
-struct MocktailHostOverlayFrameInfo {
-  static constexpr std::uint32_t kAbiVersion = 1;
-
-  std::uint32_t abi_version = kAbiVersion;
-  std::uint32_t visible = 0;
-  std::uint64_t revision = 0;
-  // Coordinates are logical, not swapchain pixels.
-  std::uint32_t coordinate_width = 0;
-  std::uint32_t coordinate_height = 0;
-  std::int32_t x = 0;
-  std::int32_t y = 0;
-  std::uint32_t width = 0;
-  std::uint32_t height = 0;
-  std::uint32_t row_bytes = 0;
-  std::uint64_t rgba_bytes = 0;
-};
-
-// Unlike the text surface there is no "may present" flag: the host layer is
-// asked about on every present, and answers "not visible" when it has nothing
-// to say, which is the common case.
-bool mocktail_host_overlay_query(MocktailHostOverlayFrameInfo* frame);
-bool mocktail_host_overlay_copy(std::uint64_t revision, void* rgba,
-                                std::size_t rgba_capacity);
+// Every visible layer, bottom first; returns how many were written. Each
+// layer's revision is unique across layers and goes to copy as it is.
+std::uint32_t nightcap_text_overlay_query_layers(
+    MocktailTextOverlayFrameInfo* frames, std::uint32_t capacity);
 
 }  // extern "C"
 

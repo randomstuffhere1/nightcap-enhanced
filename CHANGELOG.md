@@ -5,10 +5,28 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-04
+
 ### Added
 
 - Settings > Discord can show your activity as Roblox's own Discord app instead of Nightcap's. Changing
   the app or application ID applies while Roblox runs.
+
+#### Plugins
+
+- Early plugin support. JavaScript plugins live in a `plugins` folder next to `config.yaml`. Each runs
+  in its own sandbox with memory and CPU limits, only when you switch it on, and only with the
+  permissions you give it.
+- A Plugins page in Settings shows each plugin's status and recent output, switches it on or off, edits
+  its settings, and removes it.
+- Import a plugin from a folder or `.zip`. Nightcap checks it runs, shows what it can do and any risky
+  code, and installs it only if you agree. New plugins can start from a TypeScript starter.
+- Plugins can set FastFlags for your next launch. Your own `fflags.json` still wins.
+- Plugins can show up to two HUD panels over the game.
+- Plugins can read and change settings that apply while Roblox runs, if you allow it.
+- Plugins can see the Roblox version, your server's location, ping and FPS, and the song playing in
+  Spotify or another media player, if you allow it.
+- [docs/plugins](docs/plugins/README.md) covers writing a plugin, with a Now Playing example.
 
 ### Fixed
 
@@ -905,7 +923,8 @@ First Nightcap release, forked from komaruworld/mocktail.
 - The FMOD output-device bridge is optional, so the updater no longer fails without it.
 - The AppImage build no longer fails on stale checksums for the slimmed Arch packages.
 
-[Unreleased]: https://github.com/CoderDayton/nightcap/compare/v0.5.7...HEAD
+[Unreleased]: https://github.com/CoderDayton/nightcap/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/CoderDayton/nightcap/releases/tag/v0.6.0
 [0.5.7]: https://github.com/CoderDayton/nightcap/releases/tag/v0.5.7
 [0.5.6]: https://github.com/CoderDayton/nightcap/releases/tag/v0.5.6
 [0.5.5]: https://github.com/CoderDayton/nightcap/releases/tag/v0.5.5

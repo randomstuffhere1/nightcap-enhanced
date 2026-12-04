@@ -20,7 +20,10 @@
 #include <utility>
 #include <vector>
 
+#include "runtime/hud_font.h"
+#include "runtime/hud_panel_layers.h"
 #include "runtime/roblox_text_font_resolver.h"
+#include "runtime/server_info_overlay.h"
 
 namespace mocktail {
 namespace runtime {
@@ -765,7 +768,9 @@ void RobloxTextSurfaceOverlay::RecordFailureLocked(Status status) {
 
 extern "C" bool mocktail_text_overlay_may_present() {
   return mocktail::runtime::g_overlay_may_present.load(
-      std::memory_order_acquire);
+             std::memory_order_acquire) ||
+         mocktail::runtime::ServerInfoOverlay::MayPresent() ||
+         mocktail::runtime::HudPanelLayers::Any();
 }
 
 extern "C" bool mocktail_text_overlay_query(
@@ -775,8 +780,50 @@ extern "C" bool mocktail_text_overlay_query(
          mocktail::runtime::g_active_overlay->QueryFrame(frame);
 }
 
+extern "C" std::uint32_t nightcap_text_overlay_query_layers(
+    MocktailTextOverlayFrameInfo* frames, std::uint32_t capacity) {
+  if (frames == nullptr || capacity == 0) {
+    return 0;
+  }
+  MocktailTextOverlayFrameInfo text{};
+  {
+    std::lock_guard<std::mutex> lock(
+        mocktail::runtime::g_active_overlay_mutex);
+    if (mocktail::runtime::g_active_overlay == nullptr ||
+        !mocktail::runtime::g_active_overlay->QueryFrame(&text)) {
+      text.visible = 0;
+    }
+  }
+  std::uint32_t count = 0;
+  // HUD panels sit under the text box. The server notice stays on top, so a
+  // chat field cannot hide it while the player is typing.
+  MocktailTextOverlayFrameInfo server_info{};
+  const bool has_server =
+      mocktail::runtime::ServerInfoOverlay::QueryFrame(&server_info) &&
+      server_info.visible != 0;
+  const std::uint32_t notice_slot = has_server ? 1 : 0;
+  if (count + notice_slot < capacity) {
+    count += mocktail::runtime::HudPanelLayers::Query(
+        frames + count, capacity - count - notice_slot);
+  }
+  if (text.visible != 0 && count + notice_slot < capacity) {
+    frames[count++] = text;
+  }
+  if (has_server && count < capacity) {
+    frames[count++] = server_info;
+  }
+  return count;
+}
+
 extern "C" bool mocktail_text_overlay_copy(std::uint64_t revision, void* rgba,
                                            std::size_t rgba_capacity) {
+  if ((revision & mocktail::runtime::ServerInfoOverlay::kRevisionBit) != 0) {
+    return mocktail::runtime::ServerInfoOverlay::CopyFrame(revision, rgba,
+                                                          rgba_capacity);
+  }
+  if ((revision & mocktail::runtime::HudPanelLayers::kRevisionBit) != 0) {
+    return mocktail::runtime::HudPanelLayers::Copy(revision, rgba, rgba_capacity);
+  }
   std::lock_guard<std::mutex> lock(mocktail::runtime::g_active_overlay_mutex);
   return mocktail::runtime::g_active_overlay != nullptr &&
          mocktail::runtime::g_active_overlay->CopyFrame(revision, rgba,

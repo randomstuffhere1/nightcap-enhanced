@@ -1,0 +1,115 @@
+#ifndef MOCKTAIL_RUNTIME_SERVER_MONITOR_H_
+#define MOCKTAIL_RUNTIME_SERVER_MONITOR_H_
+
+#include <atomic>
+#include <condition_variable>
+#include <cstdint>
+#include <functional>
+#include <future>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <thread>
+
+namespace mocktail::runtime {
+
+struct ServerSnapshot {
+  bool in_game = false;
+  // Bumped each time Roblox joins a server, even the same one again.
+  std::uint64_t join = 0;
+  std::string address;
+  std::uint16_t port = 0;
+  std::optional<int> ping_ms;
+  int fps = -1;
+  // Such as "Frankfurt, Hesse, DE" or "IAD"; empty until looked up, or if
+  // unknown.
+  std::string location;
+  // Where `location` came from: "Roblox" for its own data center, "ipinfo.io"
+  // for the address lookup.
+  std::string source;
+};
+
+// The server's location is looked up at ipinfo.io only while someone wants it.
+class ServerMonitor final {
+ public:
+  enum class Wanter : unsigned { kOverlay = 1, kPlugins = 2 };
+  using Listener = std::function<void(const ServerSnapshot&)>;
+  struct Options {
+    std::function<std::string(const std::string& address,
+                              const std::atomic<bool>* cancel)>
+        look_up;
+    // Roblox's own answer for a server id. Asked before `look_up` when the
+    // host knows the id, so a server Roblox can place is never sent to a
+    // third party.
+    std::function<std::string(const std::string& server_id,
+                              const std::atomic<bool>* cancel)>
+        look_up_region;
+    std::function<std::uint64_t()> frames;
+    // Off in tests, which call NoteJoin, NotePacket and Tick themselves.
+    bool hook = true;
+  };
+
+  ServerMonitor();
+  explicit ServerMonitor(Options options);
+  ~ServerMonitor();
+  ServerMonitor(const ServerMonitor&) = delete;
+  ServerMonitor& operator=(const ServerMonitor&) = delete;
+
+  void Start();
+  void Stop();
+
+  ServerSnapshot Snapshot() const;
+  void WantLocation(Wanter who, bool wanted);
+  // Called on the monitor's thread about once a second while in a game, and
+  // once when the game is left.
+  void SetListener(Listener listener);
+
+  void NoteJoin(const std::string& address, std::uint16_t port);
+  // The server id the host joined to, when it knows it. Roblox's own data
+  // center lookup is keyed by this and asked before the address lookup.
+  void ObserveJoinedServer(const std::string& game_instance_id);
+  void NotePacket(bool outgoing, std::size_t bytes, std::int64_t now_us);
+  void Tick(std::int64_t now_us);
+
+ private:
+  void Run();
+
+  Options options_;
+  std::atomic<unsigned> wanted_{0};
+  std::atomic<bool> cancel_lookup_{false};
+
+  mutable std::mutex snapshot_mutex_;
+  ServerSnapshot snapshot_;
+
+  std::mutex listener_mutex_;
+  Listener listener_;
+
+  // Tick's own state; only Tick touches it.
+  std::uint64_t seen_join_ = 0;
+  std::uint64_t seen_server_generation_ = 0;
+  std::string server_id_;
+  // The region lookup is tried first; once it answers, the address lookup
+  // may run as the fallback.
+  bool roblox_done_ = false;
+  bool address_done_ = false;
+  std::map<std::string, std::string> roblox_places_;
+  std::map<std::string, std::string> places_;
+  std::future<std::string> lookup_;
+  std::string lookup_key_;
+  bool lookup_is_roblox_ = false;
+  std::uint64_t frames_before_ = 0;
+  std::int64_t frames_at_ = 0;
+  std::int64_t logged_at_ = 0;
+  bool was_in_game_ = false;
+
+  std::thread worker_;
+  std::mutex wait_mutex_;
+  std::condition_variable wake_;
+  bool stopping_ = false;
+  bool started_ = false;
+};
+
+}
+
+#endif

@@ -65,6 +65,10 @@ side by side.
 - **Overlays.** Your frame rate, your ping, and the server's location, drawn
   over the game.
 - **Discord.** Shows the game you are playing.
+- **Plugins.** Small JavaScript add-ons, such as a Now Playing panel, each in
+  its own sandbox with only the permissions you accept at install. Settings >
+  Plugins imports a plugin folder or `.zip`, checks it first, and starts a new
+  one from a TypeScript starter.
 - **A settings window.** Every option in one place.
 - **Better desktop launcher.** Runs on Wayland and always finds the installed
   binary.
@@ -73,6 +77,7 @@ Everything else works the same as upstream. See
 [`textures/`](textures/README.md) for custom textures, a ready-made crosshair
 and the asset overlay folder, the [roadmap](docs/ROADMAP.md) for what is
 coming next, the [changelog](CHANGELOG.md) for what each release changed,
+[plugin guide](docs/plugins/README.md) for writing plugins or importing one,
 [performance](docs/PERFORMANCE.md) for CPU load, heat and the knobs that change
 them, the [FFlag guide](docs/FFLAGS.md), and the [FAQ](FAQ.md) for Discord RPC, logs, and VR.
 
@@ -241,6 +246,28 @@ removing the marker.
 
 </details>
 
+## Plugins
+
+Plugins are small JavaScript add-ons that run beside the game, each in its
+own sandbox. They can show panels over the game, set your Discord status, or
+read Roblox's public APIs, but only what you agreed to when you installed
+them.
+
+- **Install one:** Settings > Plugins > Import a plugin, then pick its folder
+  or `.zip`.
+- **Make your own:** Settings > Plugins > New plugin. That starts one from the
+  TypeScript starter and opens its folder.
+
+Docs:
+
+- [Plugin guide](docs/plugins/README.md): installing, permissions, and
+  writing your first plugin.
+- [API reference](docs/plugins/reference.md): every call, event and
+  `plugin.json` field.
+- [HUD panels](docs/plugins/panels.md): drawing over the game.
+- [TypeScript starter](docs/plugins/examples/typescript-starter/README.md)
+  and the [Now Playing example](docs/plugins/examples/now-playing/README.md).
+
 ## FFlag overrides
 
 Put a JSON object in `$XDG_CONFIG_HOME/mocktail/fflags.json` (usually
@@ -378,6 +405,7 @@ sudo apt install build-essential cmake git ninja-build pkg-config lld \
   libutf8proc-dev libfontconfig1-dev libegl-dev libvulkan-dev \
   libplacebo-dev libavcodec-dev zlib1g-dev rustc cargo
 ```
+
 </details>
 
 <details>
@@ -389,6 +417,7 @@ sudo pacman -S --needed base-devel cmake git ninja pkgconf lld sdl3 sdl3_ttf \
   libadwaita libsecret webkitgtk-6.0 libutf8proc fontconfig libglvnd \
   libplacebo ffmpeg vulkan-headers vulkan-icd-loader zlib rust
 ```
+
 </details>
 
 <details>
@@ -403,6 +432,7 @@ sudo dnf install gcc-c++ cmake git ninja-build pkgconf-pkg-config lld \
   utf8proc-devel fontconfig-devel libglvnd-devel vulkan-headers \
   vulkan-loader-devel libplacebo-devel ffmpeg-free-devel zlib-ng-compat-devel rust cargo
 ```
+
 </details>
 
 ```bash

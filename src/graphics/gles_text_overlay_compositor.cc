@@ -3,9 +3,12 @@
 #include <GLES3/gl3.h>
 #include <SDL3/SDL.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <vector>
+
+#include "overlay_layer_slots.h"
 
 namespace mocktail::graphics {
 namespace {
@@ -169,32 +172,10 @@ bool ValidFrame(const MocktailTextOverlayFrameInfo &frame) {
          frame.row_bytes == row_bytes && frame.rgba_bytes == bytes;
 }
 
-bool ValidFrame(const MocktailHostOverlayFrameInfo &frame) {
-  const std::uint64_t row_bytes = std::uint64_t{frame.width} * 4;
-  const std::uint64_t bytes = row_bytes * frame.height;
-  return frame.abi_version == MocktailHostOverlayFrameInfo::kAbiVersion &&
-         frame.coordinate_width != 0 && frame.coordinate_height != 0 &&
-         frame.width != 0 && frame.height != 0 &&
-         row_bytes <= kMaximumOverlayBytes && bytes <= kMaximumOverlayBytes &&
-         frame.row_bytes == row_bytes && frame.rgba_bytes == bytes;
-}
-
 } // namespace
 
 struct GlesTextOverlayCompositor::Impl {
-  // One composited layer's texture: the chat text surface and the host's own
-  // notices are drawn in that order.
-  struct Layer {
-    GLuint texture = 0;
-    std::uint64_t revision = 0;
-    std::uint32_t width = 0;
-    std::uint32_t height = 0;
-    bool uploaded = false;
-  };
-
-  explicit Impl(GlesTextOverlaySource input) : source(input) {
-    layers.resize(2);
-  }
+  explicit Impl(GlesTextOverlaySource input) : source(input) {}
   ~Impl() {
     if (context != nullptr && SDL_GL_GetCurrentContext() == context) {
       for (Layer &layer : layers) {
@@ -281,11 +262,44 @@ void main() { color = texture(image, uv); }
     bounds_location = gl.GetUniformLocation(program, "bounds");
     image_location = gl.GetUniformLocation(program, "image");
     gl.GenVertexArrays(1, &vertex_array);
+    bool textures = true;
     for (Layer &layer : layers) {
       gl.GenTextures(1, &layer.texture);
+      textures = textures && layer.texture != 0;
     }
     gl.GetIntegerv(GL_MAX_TEXTURE_SIZE, &max_texture_size);
-    return vertex_array != 0 && bounds_location >= 0 && image_location >= 0;
+    return vertex_array != 0 && textures && bounds_location >= 0 &&
+           image_location >= 0;
+  }
+
+  struct Layer {
+    GLuint texture = 0;
+    bool uploaded = false;
+    std::uint64_t revision = 0;
+    std::uint32_t width = 0, height = 0;
+  };
+
+  bool Upload(Layer &layer, const MocktailTextOverlayFrameInfo &frame) {
+    gl.BindTexture(GL_TEXTURE_2D, layer.texture);
+    if (layer.uploaded && layer.revision == frame.revision &&
+        layer.width == frame.width && layer.height == frame.height)
+      return true;
+    PixelCopy copy(static_cast<std::size_t>(frame.rgba_bytes));
+    if (!source.copy(frame.revision, copy.pixels.data(), copy.pixels.size())) {
+      layer.uploaded = false;
+      return false;
+    }
+    gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, frame.width, frame.height, 0,
+                  GL_RGBA, GL_UNSIGNED_BYTE, copy.pixels.data());
+    gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    layer.revision = frame.revision;
+    layer.width = frame.width;
+    layer.height = frame.height;
+    layer.uploaded = true;
+    return true;
   }
 
   GlesTextOverlaySource source;
@@ -295,7 +309,7 @@ void main() { color = texture(image, uv); }
   GLint bounds_location = -1, image_location = -1, max_texture_size = 0;
   bool initialized = false, failed = false, failure_logged = false;
   bool ready_logged = false;
-  std::vector<Layer> layers;
+  std::array<Layer, kNightcapTextOverlayMaxLayers> layers{};
 };
 
 GlesTextOverlayCompositor::GlesTextOverlayCompositor(
@@ -306,25 +320,32 @@ GlesTextOverlayCompositor::~GlesTextOverlayCompositor() = default;
 bool GlesTextOverlayCompositor::Draw(SDL_Window *window) {
   Impl &state = *impl_;
   const GlesTextOverlaySource &source = state.source;
-  if (source.may_present != nullptr && !source.may_present() &&
-      (source.host_query == nullptr || source.host_copy == nullptr))
+  if (source.may_present != nullptr && !source.may_present())
     return true;
-  if (source.query == nullptr || source.copy == nullptr)
+  if ((source.query == nullptr && source.query_layers == nullptr) ||
+      source.copy == nullptr)
     return true;
-  // Both layers are asked about each frame; either may be absent, and a notice
-  // is drawn on top of a chat field rather than instead of one.
-  MocktailTextOverlayFrameInfo text_frame{};
-  const bool draw_text = source.query(&text_frame) && text_frame.visible != 0;
-  if (draw_text && !ValidFrame(text_frame))
-    return state.Fail("invalid text overlay frame");
-  MocktailHostOverlayFrameInfo host_frame{};
-  const bool draw_host =
-      source.host_query != nullptr && source.host_query(&host_frame) &&
-      host_frame.visible != 0;
-  if (draw_host && !ValidFrame(host_frame))
-    return state.Fail("invalid host overlay frame");
-  if (!draw_text && !draw_host)
-    return true;
+  std::array<MocktailTextOverlayFrameInfo, kNightcapTextOverlayMaxLayers>
+      frames{};
+  std::uint32_t count = 0;
+  if (source.query_layers != nullptr)
+    count = std::min(source.query_layers(frames.data(), frames.size()),
+                     kNightcapTextOverlayMaxLayers);
+  else if (source.query(&frames[0]))
+    count = 1;
+  bool ok = true;
+  std::uint32_t shown = 0;
+  for (std::uint32_t i = 0; i < count; ++i) {
+    if (frames[i].visible == 0)
+      continue;
+    if (!ValidFrame(frames[i])) {
+      ok = state.Fail("invalid text overlay frame");
+      continue;
+    }
+    frames[shown++] = frames[i];
+  }
+  if (shown == 0)
+    return ok;
   int pixel_width = 0, pixel_height = 0;
   if (window == nullptr ||
       !SDL_GetWindowSizeInPixels(window, &pixel_width, &pixel_height) ||
@@ -350,6 +371,26 @@ bool GlesTextOverlayCompositor::Draw(SDL_Window *window) {
     }
     state.initialized = true;
   }
+  gl.BindSampler(0, 0);
+  gl.BindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+  gl.PixelStorei(GL_UNPACK_ALIGNMENT, 1);
+  gl.PixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+  gl.PixelStorei(GL_UNPACK_SKIP_ROWS, 0);
+  gl.PixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
+  std::array<std::uint64_t, kNightcapTextOverlayMaxLayers> held{};
+  for (std::size_t slot = 0; slot < held.size(); ++slot)
+    held[slot] = state.layers[slot].uploaded ? state.layers[slot].revision : 0;
+  const OverlaySlots slots = AssignOverlaySlots(held, frames.data(), shown);
+  std::array<bool, kNightcapTextOverlayMaxLayers> ready{};
+  for (std::uint32_t i = 0; i < shown; ++i) {
+    const auto max_side = static_cast<std::uint32_t>(state.max_texture_size);
+    if (frames[i].width > max_side || frames[i].height > max_side) {
+      ok = state.Fail("text overlay exceeds GL_MAX_TEXTURE_SIZE");
+      continue;
+    }
+    ready[i] = state.Upload(state.layers[slots[i]], frames[i]);
+    ok = ok && ready[i];
+  }
   for (GLenum capability : kCapabilities)
     gl.Disable(capability);
   gl.Enable(GL_BLEND);
@@ -363,71 +404,27 @@ bool GlesTextOverlayCompositor::Draw(SDL_Window *window) {
   gl.UseProgram(state.program);
   gl.BindVertexArray(state.vertex_array);
   gl.Uniform1i(state.image_location, 0);
-
-  const auto draw_layer = [&](std::size_t index, std::uint64_t revision,
-                              std::uint32_t width, std::uint32_t height,
-                              std::uint64_t rgba_bytes, std::int32_t x,
-                              std::int32_t y, std::uint32_t coordinate_width,
-                              std::uint32_t coordinate_height,
-                              bool (*copy)(std::uint64_t, void *,
-                                           std::size_t)) -> bool {
-    if (width > static_cast<std::uint32_t>(state.max_texture_size) ||
-        height > static_cast<std::uint32_t>(state.max_texture_size)) {
-      return state.Fail("overlay exceeds GL_MAX_TEXTURE_SIZE");
-    }
-    Impl::Layer &layer = state.layers[index];
-    gl.BindTexture(GL_TEXTURE_2D, layer.texture);
-    gl.BindSampler(0, 0);
-    if (!layer.uploaded || layer.revision != revision || layer.width != width ||
-        layer.height != height) {
-      PixelCopy pixels(static_cast<std::size_t>(rgba_bytes));
-      if (!copy(revision, pixels.pixels.data(), pixels.pixels.size())) {
-        return false;
-      }
-      gl.BindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
-      gl.PixelStorei(GL_UNPACK_ALIGNMENT, 1);
-      gl.PixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-      gl.PixelStorei(GL_UNPACK_SKIP_ROWS, 0);
-      gl.PixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
-      gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA,
-                    GL_UNSIGNED_BYTE, pixels.pixels.data());
-      gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-      gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-      gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-      gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-      layer.revision = revision;
-      layer.width = width;
-      layer.height = height;
-      layer.uploaded = true;
-    }
-    const double x_scale = 2.0 / coordinate_width;
-    const double y_scale = 2.0 / coordinate_height;
-    gl.Uniform4f(state.bounds_location, x * x_scale - 1.0,
-                 1.0 - y * y_scale,
-                 (static_cast<double>(x) + width) * x_scale - 1.0,
-                 1.0 - (static_cast<double>(y) + height) * y_scale);
+  bool drew = false;
+  for (std::uint32_t i = 0; i < shown; ++i) {
+    if (!ready[i])
+      continue;
+    drew = true;
+    const MocktailTextOverlayFrameInfo &frame = frames[i];
+    const double x_scale = 2.0 / frame.coordinate_width;
+    const double y_scale = 2.0 / frame.coordinate_height;
+    gl.BindTexture(GL_TEXTURE_2D, state.layers[slots[i]].texture);
+    gl.Uniform4f(state.bounds_location, frame.x * x_scale - 1.0,
+                 1.0 - frame.y * y_scale,
+                 (static_cast<double>(frame.x) + frame.width) * x_scale - 1.0,
+                 1.0 - (static_cast<double>(frame.y) + frame.height) * y_scale);
     gl.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-    return true;
-  };
-
-  if (draw_text &&
-      !draw_layer(0, text_frame.revision, text_frame.width, text_frame.height,
-                  text_frame.rgba_bytes, text_frame.x, text_frame.y,
-                  text_frame.coordinate_width, text_frame.coordinate_height,
-                  source.copy))
-    return false;
-  if (draw_host &&
-      !draw_layer(1, host_frame.revision, host_frame.width, host_frame.height,
-                  host_frame.rgba_bytes, host_frame.x, host_frame.y,
-                  host_frame.coordinate_width, host_frame.coordinate_height,
-                  source.host_copy))
-    return false;
-  if (!state.ready_logged) {
+  }
+  if (drew && !state.ready_logged) {
     std::fprintf(stderr,
                  "  [gles-overlay] same-surface TextBox compositor ready\n");
     state.ready_logged = true;
   }
-  return true;
+  return ok;
 }
 
 } // namespace mocktail::graphics

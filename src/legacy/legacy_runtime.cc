@@ -71,9 +71,9 @@
 #include "runtime/display_size.h"
 #include "runtime/environment.h"
 #include "runtime/discord_rpc.h"
+#include "plugins/nightcap/nightcap_plugins.h"
 #include "runtime/failure_dialog.h"
 #include "runtime/server_info_overlay.h"
-#include "runtime/host_overlay_bridge.h"
 #include "runtime/luau_codegen_switch.h"
 #include "runtime/jnivm_platform_web_callbacks.h"
 #include "runtime/pump_stall_diagnostics.h"
@@ -5037,15 +5037,18 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
                 << "; continuing without Rich Presence\n";
     }
   }
-  // Keeps the host notice layer's provider in the binary. The compositor finds
-  // it by name, and nothing else refers to it.
-  mocktail::runtime::AnchorHostOverlayProvider();
+  mocktail::runtime::ServerMonitor server_monitor;
+  server_monitor.Start();
   mocktail::runtime::ServerInfoOverlay server_info(
-      runtime_config.overlay(), CurrentRuntimePaths().config_file(),
-      dependencies.overlay_baseline());
+      server_monitor, runtime_config.overlay(),
+      CurrentRuntimePaths().config_file(), dependencies.overlay_baseline());
   if (!runtime_config.headless()) {
     server_info.Start();
   }
+  nightcap::plugins::NightcapPlugins plugins(
+      process_environment, CurrentRuntimePaths().config_root(),
+      CurrentRuntimePaths().config_file(), CurrentRuntimePaths().data_root(),
+      dependencies.account_identity().user_id, discord_rpc, server_monitor);
   mocktail::runtime::LuauCodegenMenuSwitch luau_codegen_switch(
       [&process_environment]() -> std::uint8_t* {
         if (process_environment.GetOr("MOCKTAIL_LUAU_CODEGEN_MENU_SWITCH",
@@ -5066,7 +5069,7 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
         }
         return flag;
       },
-      discord_rpc.observer());
+      plugins.observer(discord_rpc.observer()));
   const mocktail::runtime::InputCapabilityConfig& input_capabilities =
       runtime_config.input_capabilities();
   if (!runtime_config.frame_rate().valid()) {
@@ -5180,6 +5183,9 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
   SetEnvDefault("MOCKTAIL_NEW_TEXT_RENDERER",
                 build_profile.graphics_fixups.use_new_text_renderer ? "1"
                                                                      : "0");
+  plugins.Publish("session.roblox",
+                  {{"version", GetEnvString("MOCKTAIL_ROBLOX_VERSION", "")},
+                   {"versionCode", build_profile.version_code}});
   const std::string default_user_agent =
       "Roblox/" + build_profile.version_name +
       " (Linux; Android 33; Mocktail)";

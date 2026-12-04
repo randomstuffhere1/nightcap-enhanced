@@ -2,9 +2,7 @@
 
 #include <SDL3/SDL.h>
 #include <SDL3_ttf/SDL_ttf.h>
-#include <arpa/inet.h>
 #include <fontconfig/fontconfig.h>
-#include <netinet/in.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -15,14 +13,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <future>
 #include <limits>
-#include <map>
 #include <optional>
 
-#include "compat/bionic_socket_runtime.h"
-#include "mocktail/platform/android_log_observer.h"
-#include "runtime/https_json.h"
+#include "runtime/hud_font.h"
 #include "runtime/server_info.h"
 #include "window/window.h"
 
@@ -30,10 +24,8 @@ namespace mocktail::runtime {
 namespace {
 
 constexpr std::int64_t kSecondUs = 1000000;
-constexpr std::int64_t kInGameSilenceUs = 5 * kSecondUs;
 constexpr std::int64_t kNoticeUs = 6 * kSecondUs;
 constexpr std::int64_t kNoticeWaitForPlaceUs = 3 * kSecondUs;
-constexpr std::int64_t kStatsLogUs = 30 * kSecondUs;
 constexpr auto kTick = std::chrono::milliseconds(250);
 constexpr auto kFadeTick = std::chrono::milliseconds(16);
 constexpr std::int64_t kFadeUs = 200000;
@@ -77,74 +69,6 @@ std::int64_t MonotonicMicros() {
   clock_gettime(CLOCK_MONOTONIC, &now);
   return static_cast<std::int64_t>(now.tv_sec) * kSecondUs +
          now.tv_nsec / 1000;
-}
-
-struct Shared {
-  std::atomic<std::uint64_t> target{0};
-  std::atomic<std::int64_t> last_packet_us{0};
-  AckPingEstimator ping;
-  std::mutex join_mutex;
-  std::string join_address;
-  std::uint64_t join_generation = 0;
-  // The server the host joined to, when it knows the id. Roblox answers for it
-  // with its own data center, which is more precise than a geolocation of the
-  // address, so it is asked first.
-  std::string join_server_id;
-  std::uint64_t server_generation = 0;
-};
-
-Shared& State() {
-  static Shared* shared = new Shared();
-  return *shared;
-}
-
-std::uint64_t TargetKey(std::uint32_t network_address, std::uint16_t port) {
-  return (static_cast<std::uint64_t>(network_address) << 16) | port;
-}
-
-void ObserveLog(int, const char*, const char* message) {
-  if (message == nullptr) {
-    return;
-  }
-  const std::optional<GameServerEndpoint> endpoint =
-      ParseGameServerLog(message);
-  if (!endpoint.has_value()) {
-    return;
-  }
-  in_addr address{};
-  if (inet_pton(AF_INET, endpoint->address.c_str(), &address) != 1) {
-    return;
-  }
-  Shared& shared = State();
-  shared.ping.Reset();
-  shared.last_packet_us.store(0, std::memory_order_relaxed);
-  shared.target.store(TargetKey(address.s_addr, endpoint->port),
-                      std::memory_order_release);
-  std::lock_guard<std::mutex> lock(shared.join_mutex);
-  shared.join_address = endpoint->address;
-  ++shared.join_generation;
-}
-
-void ObserveDatagram(bool outgoing, const sockaddr* peer,
-                     socklen_t peer_length, ssize_t bytes) {
-  if (peer->sa_family != AF_INET || peer_length < sizeof(sockaddr_in)) {
-    return;
-  }
-  Shared& shared = State();
-  const std::uint64_t target = shared.target.load(std::memory_order_acquire);
-  const auto* address = reinterpret_cast<const sockaddr_in*>(peer);
-  if (target == 0 ||
-      TargetKey(address->sin_addr.s_addr, ntohs(address->sin_port)) !=
-          target) {
-    return;
-  }
-  const std::int64_t now = MonotonicMicros();
-  if (outgoing) {
-    shared.ping.OnSend(now);
-    return;
-  }
-  shared.ping.OnReceive(now, static_cast<std::size_t>(bytes));
-  shared.last_packet_us.store(now, std::memory_order_relaxed);
 }
 
 std::mutex g_instance_mutex;
@@ -252,50 +176,11 @@ struct Fonts {
   float scale = 0.0F;
 
   void Close() {
-    if (bold != nullptr) {
-      TTF_CloseFont(bold);
-    }
+    CloseTtfFont(bold);
     bold = nullptr;
     scale = 0.0F;
   }
 };
-
-std::string FindFont(const char* family, int weight) {
-  FcPattern* pattern = FcPatternCreate();
-  if (pattern == nullptr) {
-    return {};
-  }
-  FcPatternAddString(pattern, FC_FAMILY,
-                     reinterpret_cast<const FcChar8*>(family));
-  FcPatternAddInteger(pattern, FC_WEIGHT, weight);
-  FcConfigSubstitute(nullptr, pattern, FcMatchPattern);
-  FcDefaultSubstitute(pattern);
-  FcResult result = FcResultNoMatch;
-  FcPattern* matched = FcFontMatch(nullptr, pattern, &result);
-  FcPatternDestroy(pattern);
-  std::string path;
-  FcChar8* file = nullptr;
-  if (matched != nullptr &&
-      FcPatternGetString(matched, FC_FILE, 0, &file) == FcResultMatch &&
-      file != nullptr) {
-    path = reinterpret_cast<const char*>(file);
-  }
-  if (matched != nullptr) {
-    FcPatternDestroy(matched);
-  }
-  return path;
-}
-
-std::string RobloxFont(const char* file, int fallback_weight) {
-  const char* content = std::getenv("MOCKTAIL_ASSET_PATH");
-  if (content != nullptr && content[0] != '\0') {
-    const std::string path = std::string(content) + "/fonts/" + file;
-    if (access(path.c_str(), R_OK) == 0) {
-      return path;
-    }
-  }
-  return FindFont("sans-serif", fallback_weight);
-}
 
 bool OpenFonts(Fonts* fonts, float scale) {
   if (fonts->bold != nullptr && fonts->scale == scale) {
@@ -303,11 +188,11 @@ bool OpenFonts(Fonts* fonts, float scale) {
   }
   fonts->Close();
   static const std::string bold_file =
-      RobloxFont("BuilderSans-Bold.otf", FC_WEIGHT_BOLD);
+      HudFontPath("BuilderSans-Bold.otf", "sans-serif", FC_WEIGHT_BOLD);
   if (bold_file.empty()) {
     return false;
   }
-  fonts->bold = TTF_OpenFont(bold_file.c_str(), 15.0F * scale);
+  fonts->bold = OpenTtfFont(bold_file.c_str(), 15.0F * scale);
   if (fonts->bold == nullptr) {
     return false;
   }
@@ -563,45 +448,6 @@ void Blit(const Card& card, const OverlayRect& at, const OverlayRect& bounds,
   }
 }
 
-// What a lookup answered, and where it came from.
-struct LookupResult {
-  // The summary to show, empty when the lookup found nothing.
-  std::string summary;
-  // "Roblox" for its own data center, "ipinfo.io" for the address lookup.
-  std::string source;
-  // The server the answer belongs to: the id for Roblox, the address for the
-  // address lookup.
-  std::string subject;
-};
-
-LookupResult LookupPlace(const std::string& address,
-                        const std::atomic<bool>* cancel) {
-  const std::optional<nlohmann::json> reply =
-      GetHttpsJson("https://ipinfo.io/" + address + "/json", cancel);
-  LookupResult result;
-  if (reply.has_value()) {
-    result.summary = ParseIpInfoPlace(*reply);
-  }
-  return result;
-}
-
-// Roblox's own answer for a server: the data center's region code, such as
-// "IAD". It is the only source that knows Roblox's data centers, and asking
-// here keeps the session off any third party.
-LookupResult LookupRobloxRegion(const std::string& server_id,
-                                const std::atomic<bool>* cancel) {
-  const std::optional<nlohmann::json> reply =
-      GetHttpsJson(BuildRobloxServerUrl(server_id), cancel);
-  LookupResult result;
-  if (reply.has_value()) {
-    const std::optional<std::string> region = ParseRobloxRegion(*reply);
-    if (region.has_value()) {
-      result.summary = *region;
-    }
-  }
-  return result;
-}
-
 }
 
 namespace {
@@ -663,9 +509,11 @@ bool ServerInfoOverlay::PresentsAreSteady() const {
 }
 
 ServerInfoOverlay::ServerInfoOverlay(
-    OverlayConfig config, std::filesystem::path config_file,
+    ServerMonitor& monitor, OverlayConfig config,
+    std::filesystem::path config_file,
     std::optional<OverlayConfigReloader::Baseline> baseline)
-    : config_(config),
+    : monitor_(monitor),
+      config_(config),
       config_file_(std::move(config_file)),
       baseline_(baseline) {}
 
@@ -684,9 +532,6 @@ void ServerInfoOverlay::Start() {
   }
   started_ = true;
   stopping_ = false;
-  cancel_lookup_.store(false, std::memory_order_relaxed);
-  (void)mocktail_android_log_add_observer(&ObserveLog);
-  mocktail_bionic_set_datagram_observer(&ObserveDatagram);
   worker_ = std::thread(&ServerInfoOverlay::Run, this);
   LogSettings(config_);
 }
@@ -695,9 +540,7 @@ void ServerInfoOverlay::Stop() {
   if (!started_) {
     return;
   }
-  mocktail_android_log_remove_observer(&ObserveLog);
-  mocktail_bionic_set_datagram_observer(nullptr);
-  cancel_lookup_.store(true, std::memory_order_relaxed);
+  monitor_.WantLocation(ServerMonitor::Wanter::kOverlay, false);
   {
     std::lock_guard<std::mutex> lock(wait_mutex_);
     stopping_ = true;
@@ -715,46 +558,17 @@ void ServerInfoOverlay::Stop() {
 }
 
 void ServerInfoOverlay::ObserveJoinedServer(std::string game_instance_id) {
-  if (game_instance_id.empty()) {
-    return;
-  }
-  Shared& shared = State();
-  std::lock_guard<std::mutex> lock(shared.join_mutex);
-  if (shared.join_server_id == game_instance_id) {
-    return;
-  }
-  shared.join_server_id = game_instance_id;
-  ++shared.server_generation;
+  monitor_.ObserveJoinedServer(game_instance_id);
 }
 
 void ServerInfoOverlay::Run() {
   const bool ttf_ready = TTF_Init();
   Fonts fonts;
-  Shared& shared = State();
-  // The answers, each with the server it belongs to: Roblox's own are keyed by
-  // the server id, the address lookups by the address. An answer is kept so a
-  // second join to the same server does not ask a third party again.
-  std::map<std::string, std::string> roblox_places;
-  std::map<std::string, std::string> address_places;
-  std::uint64_t seen_generation = 0;
-  std::uint64_t seen_server_generation = 0;
-  std::string address;
-  std::string server_id;
-  std::string place;
-  std::string source;
+  std::uint64_t seen_join = monitor_.Snapshot().join;
   std::int64_t joined_at = 0;
   std::int64_t notice_until = 0;
   std::int64_t notice_expired_at = 0;
   bool notice_armed = false;
-  bool place_pending = false;
-  bool roblox_done = false;
-  std::future<LookupResult> lookup;
-  std::string lookup_subject;
-  std::string lookup_source;
-  std::uint64_t frames_before = window::PresentedFrameCount();
-  std::int64_t frames_at = MonotonicMicros();
-  int fps = -1;
-  std::int64_t logged_at = 0;
   OverlayConfig config = config_;
   OverlayConfigReloader reloader =
       baseline_ ? OverlayConfigReloader(config_file_, *baseline_)
@@ -789,99 +603,22 @@ void ServerInfoOverlay::Run() {
     }
     const bool looks_up = config.location;
     const bool shows_hud = config.fps || config.ping;
+    monitor_.WantLocation(ServerMonitor::Wanter::kOverlay, looks_up);
     if (shows_hud) {
       hud_fps = config.fps;
       hud_ping = config.ping;
     }
-    {
-      std::lock_guard<std::mutex> lock(shared.join_mutex);
-      if (shared.join_generation != seen_generation) {
-        seen_generation = shared.join_generation;
-        address = shared.join_address;
-        joined_at = now;
-        notice_armed = true;
-        place_pending = !address.empty() && looks_up;
-        place.clear();
-        source.clear();
-        roblox_done = false;
-      }
-      if (shared.server_generation != seen_server_generation) {
-        seen_server_generation = shared.server_generation;
-        server_id = shared.join_server_id;
-        roblox_done = false;
-      }
+    const ServerSnapshot server = monitor_.Snapshot();
+    if (server.join != seen_join) {
+      seen_join = server.join;
+      joined_at = now;
+      notice_armed = true;
     }
-    // Roblox first: it is the only source that knows its own data centers, and
-    // answering here keeps the session off any third-party service. The
-    // address lookup waits for it, so a server Roblox can place is never sent
-    // to a third party.
-    const bool roblox_pending = lookup.valid() && lookup_source == "Roblox";
-    if (looks_up && !server_id.empty() && !roblox_done && !roblox_pending &&
-        place.empty() && !lookup.valid()) {
-      const auto cached = roblox_places.find(server_id);
-      if (cached != roblox_places.end()) {
-        place = cached->second;
-        source = "Roblox";
-      } else {
-        lookup_subject = server_id;
-        lookup_source = "Roblox";
-        lookup = std::async(std::launch::async, LookupRobloxRegion, server_id,
-                            &cancel_lookup_);
-      }
-    }
-    if (lookup.valid() && lookup.wait_for(std::chrono::seconds(0)) ==
-                              std::future_status::ready) {
-      LookupResult found = lookup.get();
-      if (cancel_lookup_.load(std::memory_order_relaxed)) {
-        break;
-      }
-      found.source = lookup_source;
-      found.subject = lookup_subject;
-      if (found.source == "Roblox") {
-        roblox_done = true;
-        if (!found.summary.empty()) {
-          roblox_places.emplace(found.subject, found.summary);
-        }
-      } else if (!found.summary.empty()) {
-        address_places.emplace(found.subject, found.summary);
-      }
-      std::fprintf(stderr, "  [server-info] server=%s provider=%s location=%s\n",
-                   found.subject.c_str(), found.source.c_str(),
-                   found.summary.empty() ? "unknown" : found.summary.c_str());
-      if (found.source == "Roblox" && found.subject == server_id) {
-        place = found.summary;
-        source = found.source;
-      } else if (found.source != "Roblox" && found.subject == address) {
-        place = found.summary;
-        source = found.source;
-      }
-    }
-    if (place_pending && !lookup.valid() && place.empty() &&
-        (server_id.empty() || roblox_done)) {
-      place_pending = false;
-      const auto cached = address_places.find(address);
-      if (cached != address_places.end()) {
-        place = cached->second;
-        source = "ipinfo.io";
-      } else {
-        lookup_subject = address;
-        lookup_source = "ipinfo.io";
-        lookup = std::async(std::launch::async, LookupPlace, address,
-                            &cancel_lookup_);
-      }
-    }
-    if (now - frames_at >= kSecondUs) {
-      const std::uint64_t frames = window::PresentedFrameCount();
-      fps = static_cast<int>(std::lround(
-          static_cast<double>(frames - frames_before) * kSecondUs /
-          static_cast<double>(now - frames_at)));
-      frames_before = frames;
-      frames_at = now;
-    }
-    const std::int64_t last_packet =
-        shared.last_packet_us.load(std::memory_order_relaxed);
-    const bool in_game = last_packet != 0 && now - last_packet < kInGameSilenceUs;
-    const std::optional<int> ping = shared.ping.EstimateMs(now);
+    const std::string& place = server.location;
+    const std::string& source = server.source;
+    const bool in_game = server.in_game;
+    const std::optional<int> ping = server.ping_ms;
+    const int fps = server.fps;
     if (notice_armed && in_game && looks_up &&
         (!place.empty() || now - joined_at >= kNoticeWaitForPlaceUs)) {
       notice_armed = false;
@@ -905,12 +642,6 @@ void ServerInfoOverlay::Run() {
         notice_until = now + kNoticeHoldStepUs;
       }
     }
-    if (in_game && (looks_up || shows_hud) && now - logged_at >= kStatsLogUs) {
-      logged_at = now;
-      std::fprintf(stderr, "  [server-info] ping=%d ms fps=%d\n",
-                   ping.value_or(-1), fps);
-    }
-
     const window::WindowViewportSnapshot viewport =
         window::GetWindowViewportSnapshot();
     const bool can_show = ttf_ready && viewport.valid();
