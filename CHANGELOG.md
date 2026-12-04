@@ -5,6 +5,11 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+### Added
+
+- Settings > Discord can show your activity as Roblox's own Discord app instead of Nightcap's. Changing
+  the app or application ID applies while Roblox runs.
+
 ### Fixed
 
 - Crash reports are complete more often. When two threads crash at once, the second waits for the first
@@ -13,6 +18,24 @@ Release notes on GitHub are taken from the matching section here.
   crash report; the write fails and Nightcap carries on.
 - Nightcap no longer quits when it can't start a helper thread, such as under a Flatpak or systemd
   thread limit. It logs the failure and carries on.
+- Voice chat connects again on Roblox 2.749, which moved it into a library Nightcap did not load. An
+  already downloaded 2.749 gets the library from its own APKs, with no new download.
+- The updater no longer moves to a Roblox build that loses a feature. A build fails its trial if it ships
+  a library Nightcap can't load, if Roblox fails to open one, or if it would lose the audio device menu.
+- Roblox 2.749 keeps the audio device menu; its device list moved within FMOD's object.
+- Icons no longer stay blank after moving quickly through the app. Thumbnail requests are paced to stay
+  under Roblox's rate limit; your own values for the two thumbnail flags still win.
+- Nix builds of Nightcap can now move to Roblox builds newer than the pinned one. The runtime always
+  carries an ELF build ID, and the updater reads it from the real binary instead of a package's wrapper.
+- Server-info overlay settings saved while Roblox is updating or loading now apply, instead of being
+  ignored until you change them again.
+- More settings apply while Roblox runs: audio devices, raw mouse input, stick deadzone, window title,
+  memory limit, and what Discord presence shows. Turning the microphone or presence on or off still
+  takes a restart.
+
+### Changed
+
+- The window shown while Nightcap downloads or tests Roblox now matches the settings window.
 
 ## [0.5.7] - 2026-12-02
 

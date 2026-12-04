@@ -465,6 +465,7 @@ add_library(mocktail_runtime STATIC
   src/runtime/runtime_paths.cc
   src/runtime/running_instance.cc
   src/runtime/server_info.cc
+  src/runtime/live_config.cc
   src/runtime/session_log.cc
   src/runtime/single_instance_lock.cc
   src/runtime/launch_program.cc
@@ -908,6 +909,10 @@ add_custom_target(mocktail_freebsd_socket_helper_build ALL
 )
 add_dependencies(mocktail mocktail_freebsd_socket_helper_build)
 endif()
+
+# Update approvals are tied to the runtime's build ID. Some toolchains, such as
+# nixpkgs', do not emit one by default.
+target_link_options(mocktail PRIVATE "LINKER:--build-id=sha1")
 
 set_target_properties(mocktail PROPERTIES
   BUILD_RPATH   "\$ORIGIN"

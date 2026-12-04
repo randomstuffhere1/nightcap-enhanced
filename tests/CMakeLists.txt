@@ -109,6 +109,14 @@ target_link_libraries(discord_rpc_test PRIVATE
   GTest::gtest_main
 )
 
+add_executable(live_config_test live_config_test.cc)
+target_link_libraries(live_config_test PRIVATE
+  Mocktail::Runtime
+  GTest::gtest_main
+)
+mocktail_apply_compile_options(live_config_test)
+gtest_discover_tests(live_config_test)
+
 add_executable(server_info_test server_info_test.cc)
 target_link_libraries(server_info_test PRIVATE
   Mocktail::Runtime
@@ -1288,6 +1296,10 @@ target_link_libraries(elf_build_id_test PRIVATE
   Mocktail::Compat
   GTest::gtest_main
 )
+target_compile_definitions(elf_build_id_test PRIVATE
+  "NIGHTCAP_RUNTIME_BINARY=\"$<TARGET_FILE:mocktail>\""
+)
+add_dependencies(elf_build_id_test mocktail)
 
 add_executable(web_view_protocol_contract_test
   web_view_protocol_contract_test.cc

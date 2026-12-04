@@ -283,6 +283,11 @@ constexpr std::array<Field, 1> kAuthFields{
           FieldKind::kBooleanDigits},
 };
 
+constexpr std::array<Field, 1> kDiscordAppFields{
+    Field{"integrations.discord_rpc.app", "MOCKTAIL_DISCORD_APP",
+          FieldKind::kEnum, 0, 0, "nightcap roblox"},
+};
+
 constexpr std::array<Field, 5> kDiscordRequiredStringFields{
     Field{"integrations.discord_rpc.join.button_label",
           "MOCKTAIL_DISCORD_RPC_JOIN_BUTTON_LABEL",
@@ -373,7 +378,7 @@ bool IsKnownKey(std::string_view key) {
          Contains(key, kWindowAndDeviceFields) || Contains(key, kInputFields) ||
          Contains(key, kFleasionPassthroughFields) ||
          Contains(key, kIntegrationBooleanFields) ||
-         Contains(key, kAuthFields) ||
+         Contains(key, kAuthFields) || Contains(key, kDiscordAppFields) ||
          Contains(key, kDiscordRequiredStringFields) ||
          Contains(key, kDiscordOptionalStringFields) ||
          // Cross-checked as a pair, and the scheme/port rules are the parser's.
@@ -847,6 +852,9 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
     return false;
   }
   if (!ApplyFields(kFleasionPassthroughFields, yaml, environment, error)) {
+    return false;
+  }
+  if (!ApplyFields(kDiscordAppFields, yaml, environment, error)) {
     return false;
   }
   if (const auto application_id =
