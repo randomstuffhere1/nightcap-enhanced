@@ -298,9 +298,6 @@ updates:
   # accepted values resolve the provider chain, which currently starts with
   # APKPure. Supported values: auto, apk-pure.
   source: apk-pure
-  # Reserved for desktop update integrations. `mocktail_updater` itself never
-  # launches another process after changing the active payload.
-  launch_after_update: false
   # String (default: auto): Nightcap's own updates. auto checks GitHub at
   # most every 6 hours and a nightly AppImage can install a signed update
   # by itself. notify only checks; off disables scheduled checks.

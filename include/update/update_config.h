@@ -10,7 +10,6 @@ namespace mocktail::update {
 
 struct UpdateConfig {
   bool automatic = true;
-  bool launch_after_update = false;
   std::string source = "apk-pure";
   // false (the default) lets a launch skip re-hashing a payload whose file
   // identity matches its recorded verification. true re-hashes every time.

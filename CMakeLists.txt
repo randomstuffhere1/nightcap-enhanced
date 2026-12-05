@@ -75,10 +75,6 @@ set(MOCKTAIL_DEFAULT_SIGNING_TRUST_MANIFEST
   CACHE FILEPATH
   "Fallback signing trust manifest used outside an installed runtime"
 )
-set(MOCKTAIL_DEFAULT_DOWNLOAD_SOURCES_MANIFEST
-  "${CMAKE_SOURCE_DIR}/config/roblox_download_sources.json"
-  CACHE FILEPATH "Pinned Roblox APK download sources"
-)
 set(MOCKTAIL_DISCORD_APPLICATION_ID "1549428231927500843" CACHE STRING
   "Discord application ID baked into Mocktail Rich Presence releases"
 )
@@ -378,7 +374,6 @@ target_compile_definitions(mocktail_updater PRIVATE
   "MOCKTAIL_NIGHTCAP_UPDATE_VERSION=\"${_nightcap_update_version}\""
   "MOCKTAIL_DEFAULT_COMPATIBILITY_MANIFEST=\"${MOCKTAIL_DEFAULT_COMPATIBILITY_MANIFEST}\""
   "MOCKTAIL_DEFAULT_SIGNING_TRUST_MANIFEST=\"${MOCKTAIL_DEFAULT_SIGNING_TRUST_MANIFEST}\""
-  "MOCKTAIL_DEFAULT_DOWNLOAD_SOURCES_MANIFEST=\"${MOCKTAIL_DEFAULT_DOWNLOAD_SOURCES_MANIFEST}\""
 )
 mocktail_apply_compile_options(mocktail_updater)
 
@@ -1060,8 +1055,6 @@ install(PROGRAMS "${MOCKTAIL_FREEBSD_SOCKET_HELPER}"
 endif()
 install(FILES
     config/roblox_compatibility.json
-    config/roblox_download_sources.json
-    config/roblox_host_abi_reference.json
     config/roblox_signing_certificates.json
   DESTINATION "${MOCKTAIL_INSTALL_DATA_DIR}/metadata"
 )
