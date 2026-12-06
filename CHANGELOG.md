@@ -20,6 +20,8 @@ Release notes on GitHub are taken from the matching section here.
 
 ### Fixed
 
+- Launching no longer closes Nightcap with a file error when several sky textures finish transcoding at
+  the same moment.
 - When no Roblox version can be installed, the error and session log name why each version was turned down,
   not only the last one tried.
 

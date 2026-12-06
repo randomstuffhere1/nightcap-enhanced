@@ -260,8 +260,16 @@ void PruneStaleEntries(const std::filesystem::path& directory) {
     if (error || !entry.is_regular_file(error)) {
       continue;
     }
-    const auto written = entry.last_write_time().time_since_epoch().count();
-    entries.emplace_back(static_cast<std::int64_t>(written), entry.path());
+    std::error_code time_error;
+    const auto written = entry.last_write_time(time_error);
+    if (time_error) {
+      // A sibling worker can rename its temporary away between the directory
+      // scan and this stat. The throwing overload would terminate the process.
+      continue;
+    }
+    entries.emplace_back(
+        static_cast<std::int64_t>(written.time_since_epoch().count()),
+        entry.path());
   }
   if (entries.size() <= kMaximumCacheEntries) {
     return;
