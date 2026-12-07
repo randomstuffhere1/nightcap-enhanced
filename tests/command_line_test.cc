@@ -188,7 +188,21 @@ TEST(CommandLineTest, RejectsUnsupportedPositionalArgument) {
       ParseCommandLine(arguments.size(), arguments.data());
 
   EXPECT_FALSE(result);
-  EXPECT_NE(result.error.find("invalid Roblox launch URI"), std::string::npos);
+  EXPECT_EQ(result.error, "unknown argument");
+  EXPECT_FALSE(result.launch_parse_failed);
+}
+
+TEST(CommandLineTest, ExplainsWhyAPositionalLaunchUriIsInvalid) {
+  const std::array<const char*, 2> arguments = {
+      "mocktail", "roblox-player:1+launchmode:play+gameinfo:SECRET"};
+
+  const CommandLineParseResult result =
+      ParseCommandLine(arguments.size(), arguments.data());
+
+  EXPECT_FALSE(result);
+  EXPECT_EQ(result.error,
+            "invalid Roblox launch URI: Roblox player launch contract is "
+            "incomplete");
   // The desktop entry has no terminal, so this class of failure must be
   // reported in a dialog.
   EXPECT_TRUE(result.launch_parse_failed);

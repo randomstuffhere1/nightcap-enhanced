@@ -44,6 +44,19 @@ void SecureErase(char* data, std::size_t size) {
   }
 }
 
+bool HasRobloxScheme(std::string_view argument) {
+  std::string scheme(argument.substr(0, argument.find(':')));
+  if (scheme.size() == argument.size()) {
+    return false;
+  }
+  for (char& character : scheme) {
+    if (character >= 'A' && character <= 'Z') {
+      character = static_cast<char>(character - 'A' + 'a');
+    }
+  }
+  return scheme == "roblox" || scheme == "roblox-player";
+}
+
 }  // namespace
 
 CommandLineParseResult ParseCommandLine(int argc, const char* const argv[]) {
@@ -140,9 +153,14 @@ CommandLineParseResult ParseCommandLine(int argc, const char* const argv[]) {
       const Status launch_status =
           ParseRobloxLaunchUri(argument, &launch_request);
       if (!launch_status.ok()) {
-        // A bare argument is always a browser hand-off. Report why it was
-        // refused instead of the opaque "unknown argument", so the failure is
-        // attributable when it reaches a dialog rather than a terminal.
+        // A bare argument is a browser hand-off. When it carries the Roblox
+        // scheme, report why it was refused instead of the opaque "unknown
+        // argument", and flag it so the desktop entry (which has no terminal)
+        // shows a dialog. Anything else is still an unknown argument.
+        if (!HasRobloxScheme(argument)) {
+          result.error = "unknown argument";
+          return result;
+        }
         result.error = "invalid Roblox launch URI: " + launch_status.message();
         result.launch_parse_failed = true;
         return result;
