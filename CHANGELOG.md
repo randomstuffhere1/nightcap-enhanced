@@ -5,12 +5,14 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-08
+
 ### Changed
 
 - The settings window's sidebar says "Android edition" under the name, to tell it apart from the Mac app.
-- Runs Roblox 2.749.1425, and new installs start on it. If it can't be downloaded or fails its test launch,
-  the updater installs 2.748.1527 instead, and tries 2.749 again at startup after 6 hours rather than on
-  every launch. ARM64 stays on 2.748.1527.
+- Runs Roblox 2.749.1427, and new installs start on it, from the download mirror. If it can't be downloaded
+  or fails its test launch, the updater installs 2.748.1527 instead, and tries 2.749 again at startup after
+  6 hours rather than on every launch. ARM64 stays on 2.748.1527.
 - Roblox 2.736, 2.738, 2.742 and 2.746 are no longer supported.
 
 ### Removed
@@ -28,6 +30,8 @@ Release notes on GitHub are taken from the matching section here.
   folder, instead of closing with "could not open the game window". If the driver still can't load, it
   falls back to OpenGL.
 - A Roblox link Nightcap can't read, passed without `--launch-uri`, says why instead of "unknown argument".
+- Vulkan on Ivy Bridge, Haswell, Bay Trail and Cherry View Intel graphics no longer crashes at startup.
+  Textures there stay decoded instead of being compressed to BC7 on the GPU, which hung it.
 
 ## [0.6.0] - 2026-12-04
 
@@ -947,7 +951,8 @@ First Nightcap release, forked from komaruworld/mocktail.
 - The FMOD output-device bridge is optional, so the updater no longer fails without it.
 - The AppImage build no longer fails on stale checksums for the slimmed Arch packages.
 
-[Unreleased]: https://github.com/CoderDayton/nightcap/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/CoderDayton/nightcap/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/CoderDayton/nightcap/releases/tag/v0.6.1
 [0.6.0]: https://github.com/CoderDayton/nightcap/releases/tag/v0.6.0
 [0.5.7]: https://github.com/CoderDayton/nightcap/releases/tag/v0.5.7
 [0.5.6]: https://github.com/CoderDayton/nightcap/releases/tag/v0.5.6
