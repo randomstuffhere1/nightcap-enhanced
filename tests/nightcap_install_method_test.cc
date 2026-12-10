@@ -7,6 +7,7 @@
 #include <set>
 #include <string>
 
+#include "compat/guest_abi.h"
 #include "update/nightcap_install_method.h"
 
 namespace mocktail::update {
@@ -193,8 +194,14 @@ TEST(NightcapInstallMethod, AppImageVariableCountsOnlyFromItsOwnMount) {
   ::unsetenv("APPDIR");
   EXPECT_FALSE(SystemInstallProbe().appimage_variable);
   ::setenv("APPDIR", (self.parent_path().string() + "/").c_str(), 1);
-  EXPECT_EQ(SystemInstallProbe().appimage_variable,
-            std::optional<std::string>("/home/u/Other.AppImage"));
+  // No aarch64 AppImage is published, so SystemInstallProbe counts APPIMAGE
+  // from its own mount only on x86_64; see nightcap_install_method.cc.
+  if (compat::kGuestCpuName == "x86_64") {
+    EXPECT_EQ(SystemInstallProbe().appimage_variable,
+              std::optional<std::string>("/home/u/Other.AppImage"));
+  } else {
+    EXPECT_FALSE(SystemInstallProbe().appimage_variable);
+  }
   ::unsetenv("APPIMAGE");
   ::unsetenv("APPDIR");
 }

@@ -262,7 +262,9 @@ InstallProbe SystemInstallProbe() {
   std::error_code error;
   probe.executable = std::filesystem::read_symlink("/proc/self/exe", error);
   // APPIMAGE passes on to every child, so it names this copy only while the
-  // updater runs from the AppImage's own mount.
+  // updater runs from the AppImage's own mount. Only x86_64 AppImages are
+  // published, so an aarch64 build never reports one (AssetNameFor would
+  // otherwise hand it the x86_64 asset).
   const char* appimage = std::getenv("APPIMAGE");
   const char* appdir = std::getenv("APPDIR");
   std::string mount =
