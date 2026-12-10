@@ -9,6 +9,8 @@ Release notes on GitHub are taken from the matching section here.
 
 - Enabling lsfg-vk frame generation no longer leaves Roblox with no window. The frame generator's own
   Vulkan instance and device were adopted as the game's, so Roblox's first frame was never presented.
+- Nightcap accepts website launch links in other languages, such as
+  `www.roblox.com/pt-br/game/PlaceLauncher.ashx`, which it rejected as untrusted before.
 
 ## [0.6.1] - 2026-12-08
 
