@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <iostream>
 #include <memory>
 #include <mutex>
@@ -47,6 +48,7 @@
 #include "runtime/fleasion.h"
 #include "runtime/game_mode.h"
 #include "runtime/graphics_launch_policy.h"
+#include "runtime/launcher.h"
 #include "runtime/luau_codegen_switch.h"
 #include "runtime/memory_limit.h"
 #include "runtime/owned_pthread.h"
@@ -60,6 +62,7 @@
 #include "runtime/roblox_desktop_app_policy.h"
 #include "runtime/roblox_experience_launch_bridge.h"
 #include "runtime/roblox_fullscreen_runtime_bridge.h"
+#include "runtime/roblox_launch_uri.h"
 #include "runtime/runtime_config_bootstrap.h"
 #include "runtime/runtime_config_file.h"
 #include "runtime/runtime_paths.h"
@@ -145,8 +148,11 @@ class OtaPatchRestartWatch final {
  public:
   ~OtaPatchRestartWatch() { Stop(); }
 
+  // `no_restart` runs on the watch's thread when it ends without asking for
+  // the restart.
   void Start(std::filesystem::path app_storage_file,
-             std::vector<mocktail::runtime::OtaPatchSeed> patches) {
+             std::vector<mocktail::runtime::OtaPatchSeed> patches,
+             std::function<void()> no_restart) {
     {
       std::lock_guard<std::mutex> lock(mutex_);
       if (state_ == Lifecycle::kIdle) {
@@ -154,7 +160,8 @@ class OtaPatchRestartWatch final {
       }
     }
     thread_ = std::thread([this, app_storage_file = std::move(app_storage_file),
-                           patches = std::move(patches)] {
+                           patches = std::move(patches),
+                           no_restart = std::move(no_restart)] {
       const std::filesystem::path backups =
           OtaPatchBackupDirectory(app_storage_file);
       const auto deadline =
@@ -181,6 +188,10 @@ class OtaPatchRestartWatch final {
           condition_.wait_for(lock, std::chrono::milliseconds(100), stopped);
         }
         if (stopped()) {
+          // Ends without the restart, so the launcher link is forgotten
+          // here, on the watch thread, as `no_restart` promises.
+          lock.unlock();
+          no_restart();
           return;
         }
         state_ = Lifecycle::kRestartRequested;
@@ -194,6 +205,8 @@ class OtaPatchRestartWatch final {
         kill(getpid(), SIGTERM);
         return;
       }
+      lock.unlock();
+      no_restart();
     });
   }
 
@@ -319,6 +332,21 @@ void RequestAccountSwitchRestart(void* vm, bool signed_in) {
   kill(getpid(), SIGTERM);
 }
 
+// A link the launcher started this run with. The argv copy is zeroed after
+// parsing, so restarts before the join add it back from here.
+std::string g_launcher_link;
+
+void AddLauncherLink(mocktail::runtime::LaunchCommand* command) {
+  if (!g_launcher_link.empty()) command->arguments.push_back(g_launcher_link);
+}
+
+// A private server's link holds its code, so it is kept only while a restart
+// could still need it.
+void ForgetLauncherLink() {
+  SecureErase(g_launcher_link.data(), g_launcher_link.size());
+  g_launcher_link.clear();
+}
+
 void RestartNightcap(bool after_ota_patches) {
   std::optional<mocktail::runtime::LaunchCommand> command =
       mocktail::runtime::ReadLaunchCommand(getpid());
@@ -329,6 +357,7 @@ void RestartNightcap(bool after_ota_patches) {
   if (after_ota_patches) {
     command->environment.push_back(std::string(kOtaRestartedVariable) +
                                    "=1");
+    AddLauncherLink(&*command);
   }
   std::vector<std::string>& environment = command->environment;
   const std::string signed_out_prefix =
@@ -348,6 +377,7 @@ void RestartNightcap(bool after_ota_patches) {
       AccountSwitchReason::kSignedOut) {
     environment.push_back(signed_out_prefix + "1");
   }
+  nightcap::launcher::AddSkipLauncher(&environment, nullptr);
   std::cout.flush();
   std::cerr.flush();
   std::string error;
@@ -672,7 +702,10 @@ NightcapGate RequireNightcapThatCanJoin(
     std::cout.flush();
     std::fflush(nullptr);
     std::string error;
-    if (!mocktail::runtime::ReplaceProcess(*appimage, *launch, &error)) {
+    mocktail::runtime::LaunchCommand updated = *launch;
+    nightcap::launcher::AddSkipLauncher(&updated.environment, nullptr);
+    AddLauncherLink(&updated);
+    if (!mocktail::runtime::ReplaceProcess(*appimage, updated, &error)) {
       std::cerr << "  [update] cannot start the new AppImage: " << error
                 << '\n';
     }
@@ -700,6 +733,75 @@ void PrintPluginFlags(const nightcap::plugins::MergedFlags& merged) {
   }
 }
 
+// Replaces this process with the launcher window, on Home or on its
+// settings. Its Play and joins start Nightcap again. Returns only on failure.
+std::string OpenLauncher(const mocktail::runtime::ProcessEnvironment& environment,
+                         bool settings_page,
+                         const std::vector<std::string>& game_arguments) {
+  // The window finds and restarts a running Nightcap through these.
+  if (mocktail::runtime::CanRestartFromSettings(environment)) {
+    setenv(mocktail::runtime::kInstanceLockVariable,
+           mocktail::runtime::CurrentUserInstanceLockPath().c_str(), 1);
+    setenv(mocktail::runtime::kRestartProgramVariable,
+           mocktail::runtime::CurrentExecutableIdentityPath().c_str(), 1);
+  }
+  setenv(nightcap::launcher::kPlayProgramVariable,
+         mocktail::runtime::CurrentExecutableIdentityPath().c_str(), 1);
+  std::cout.flush();
+  std::cerr.flush();
+  std::string error;
+  mocktail::runtime::ExecSettingsWindow(environment, settings_page,
+                                        game_arguments, &error);
+  return error;
+}
+
+// Opens the launcher instead of the game when nothing asked for the game.
+void RunLauncher(const mocktail::runtime::CommandLineOptions& options, int argc,
+                 char* argv[]) {
+  const mocktail::runtime::ProcessEnvironment environment;
+  nightcap::launcher::LauncherGate gate;
+  gate.run_mode = options.mode == mocktail::runtime::CommandMode::kRun;
+  gate.play = options.play;
+  gate.has_link = !options.launch_request_json.empty();
+  gate.headless =
+      options.window_mode == mocktail::runtime::WindowMode::kHeadless;
+  gate.force_run_latest = options.force_run_latest;
+  gate.isolated_canary =
+      environment.GetOr("MOCKTAIL_ISOLATED_CANARY", "0") == "1";
+  gate.skip_requested =
+      environment.GetOr(nightcap::launcher::kSkipLauncherVariable, "0") == "1";
+  if (!nightcap::launcher::ShouldShowLauncher(gate)) return;
+  const mocktail::runtime::RuntimeConfigLoadResult saved =
+      mocktail::runtime::LoadRuntimeConfig(
+          environment,
+          mocktail::runtime::RuntimePaths::FromEnvironment(environment)
+              .config_file());
+  // A broken file is reported by the normal start below. --windowed
+  // overrides the file's headless.
+  if (!saved || (saved.config.headless() &&
+                 options.window_mode !=
+                     mocktail::runtime::WindowMode::kWindowed)) {
+    return;
+  }
+  gate.open_game_directly = saved.config.open_game_directly();
+  if (!nightcap::launcher::ShouldShowLauncher(gate)) return;
+  // A second start only reaches the "already running" message below.
+  if (mocktail::runtime::FindRunningInstance(
+          mocktail::runtime::CurrentUserInstanceLockPath())
+          .running) {
+    return;
+  }
+  // Without a link these are all options, such as --windowed, that the game
+  // started from the window must keep.
+  const std::string error = OpenLauncher(
+      environment, false, std::vector<std::string>(argv + 1, argv + argc));
+  // The game must not inherit what only the window uses.
+  unsetenv(nightcap::launcher::kPlayProgramVariable);
+  unsetenv(mocktail::runtime::kInstanceLockVariable);
+  unsetenv(mocktail::runtime::kRestartProgramVariable);
+  std::cerr << "  [launcher] " << error << "; starting the game\n";
+}
+
 }  // namespace
 
 static int RealMain(int argc, char* argv[]) {
@@ -714,16 +816,13 @@ static int RealMain(int argc, char* argv[]) {
     std::cerr << command_line.error << "\n\n"
               << mocktail::runtime::CommandLineUsage(
                      command_line.options.program_name);
-    if (command_line.launch_parse_failed) {
-      // The desktop entry runs this with no terminal, so a rejected link
-      // produced no output at all and looked like Nightcap never started. Say
-      // what went wrong. command_line.error carries only the parser's reason,
-      // never the URI or its authentication ticket.
-      const mocktail::runtime::ProcessEnvironment parse_environment;
+    // A browser or chat app starts Nightcap with no terminal to show this.
+    // command_line.error carries only the parser's reason, never the URI or
+    // its authentication ticket.
+    if (command_line.launch_link_rejected) {
       (void)mocktail::runtime::ShowFailureDialog(
-          parse_environment,
-          "Nightcap could not open this Roblox link.\n\n" +
-              command_line.error);
+          mocktail::runtime::ProcessEnvironment(),
+          "Nightcap could not open that Roblox link.\n\n" + command_line.error);
     }
     return EXIT_FAILURE;
   }
@@ -743,21 +842,23 @@ static int RealMain(int argc, char* argv[]) {
     // The window reports a broken config itself, so it starts before the
     // config is loaded.
     const mocktail::runtime::ProcessEnvironment settings_environment;
-    // The window finds and restarts a running Nightcap through these.
-    if (mocktail::runtime::CanRestartFromSettings(settings_environment)) {
-      setenv(mocktail::runtime::kInstanceLockVariable,
-             mocktail::runtime::CurrentUserInstanceLockPath().c_str(), 1);
-      setenv(mocktail::runtime::kRestartProgramVariable,
-             mocktail::runtime::CurrentExecutableIdentityPath().c_str(), 1);
-    }
-    std::string settings_error;
-    mocktail::runtime::ExecSettingsWindow(settings_environment,
-                                          &settings_error);
+    const std::string settings_error =
+        OpenLauncher(settings_environment, true, {});
     std::cerr << settings_error << '\n';
     // Started from the app menu there is no terminal to read that on.
     mocktail::runtime::ShowFailureDialog(settings_environment, settings_error);
     return EXIT_FAILURE;
   }
+  // A --launch-request-json document is not a link a restart can pass back.
+  if (std::getenv(nightcap::launcher::kFromLauncherVariable) != nullptr) {
+    mocktail::runtime::RobloxExperienceLaunchRequest link_request;
+    if (mocktail::runtime::ParseRobloxLaunchUri(
+            command_line.options.raw_launch_argument, &link_request)
+            .ok()) {
+      g_launcher_link = command_line.options.raw_launch_argument;
+    }
+  }
+  RunLauncher(command_line.options, argc, argv);
   // Normalize inherited process state before bootstrap or helpers can create
   // threads. Keep research/canary resource limits under their caller's control.
   const std::string process_launch_diagnostics =
@@ -1892,7 +1993,9 @@ static int RealMain(int argc, char* argv[]) {
       mocktail::runtime::CountUnrecordedOtaPatches(
           app_storage_file, OtaPatchBackupDirectory(app_storage_file),
           ota_patches) == 0) {
-    ota_restart_watch.Start(app_storage_file, ota_patches);
+    ota_restart_watch.Start(app_storage_file, ota_patches, ForgetLauncherLink);
+  } else {
+    ForgetLauncherLink();
   }
   dependencies.set_overlay_baseline(overlay_baseline);
   if (command_line.options.mode == mocktail::runtime::CommandMode::kRun) {

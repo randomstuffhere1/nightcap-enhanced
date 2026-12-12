@@ -17,6 +17,8 @@
 #include <unordered_set>
 #include <vector>
 
+#include "runtime/server_history.h"
+
 namespace mocktail {
 namespace runtime {
 namespace {
@@ -173,6 +175,11 @@ enum class FieldKind {
   kBoundedOptionalString,
   // No validation at all. Only for values the consumer re-validates itself.
   kPassthrough,
+  // Comma-separated setting keys: lower-case letters, digits, '_', '.' and
+  // ',', at most 512 bytes. Only the settings window reads the value.
+  kSettingKeyList,
+  // A non-empty absolute file path.
+  kAbsolutePath,
 };
 
 // A constructor rather than default member initialisers, so the short rows stay
@@ -278,6 +285,22 @@ constexpr std::array<Field, 7> kIntegrationBooleanFields{
           FieldKind::kBooleanDigits},
 };
 
+constexpr std::array<Field, 6> kLauncherFields{
+    Field{"launcher.server_history", "NIGHTCAP_SERVER_HISTORY",
+          FieldKind::kBoundedUnsigned, 0,
+          static_cast<std::uint32_t>(nightcap::session::kServerHistoryMax)},
+    Field{"launcher.open_game_directly", "NIGHTCAP_OPEN_GAME_DIRECTLY",
+          FieldKind::kBooleanDigits},
+    Field{"launcher.quick_settings", "NIGHTCAP_QUICK_SETTINGS",
+          FieldKind::kSettingKeyList},
+    Field{"launcher.home_background", "NIGHTCAP_HOME_BACKGROUND",
+          FieldKind::kEnum, 0, 0, "nightcap off custom"},
+    Field{"launcher.home_background_image", "NIGHTCAP_HOME_BACKGROUND_IMAGE",
+          FieldKind::kAbsolutePath},
+    Field{"launcher.window_opacity", "NIGHTCAP_WINDOW_OPACITY",
+          FieldKind::kBoundedUnsigned, 50, 100},
+};
+
 constexpr std::array<Field, 1> kAuthFields{
     Field{"auth.use_libsecret", "MOCKTAIL_USE_LIBSECRET",
           FieldKind::kBooleanDigits},
@@ -378,6 +401,7 @@ bool IsKnownKey(std::string_view key) {
          Contains(key, kWindowAndDeviceFields) || Contains(key, kInputFields) ||
          Contains(key, kFleasionPassthroughFields) ||
          Contains(key, kIntegrationBooleanFields) ||
+         Contains(key, kLauncherFields) ||
          Contains(key, kAuthFields) || Contains(key, kDiscordAppFields) ||
          Contains(key, kDiscordRequiredStringFields) ||
          Contains(key, kDiscordOptionalStringFields) ||
@@ -509,6 +533,22 @@ bool MapField(const Field& field, std::string_view value, ValueMap* environment,
       return true;
     }
     case FieldKind::kPassthrough:
+      (*environment)[std::string(field.variable)] = std::string(value);
+      return true;
+    case FieldKind::kSettingKeyList:
+      if (value.size() > 512 ||
+          value.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_.,") !=
+              std::string_view::npos) {
+        *error = prefix + " must be setting keys separated by commas";
+        return false;
+      }
+      (*environment)[std::string(field.variable)] = std::string(value);
+      return true;
+    case FieldKind::kAbsolutePath:
+      if (value.empty() || !std::filesystem::path(value).is_absolute()) {
+        *error = prefix + " must be an absolute file path";
+        return false;
+      }
       (*environment)[std::string(field.variable)] = std::string(value);
       return true;
   }
@@ -788,6 +828,9 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
     }
     (*environment)["MOCKTAIL_HARDWARE_CURSOR"] = parsed ? "on" : "off";
   }
+  if (!ApplyFields(kLauncherFields, yaml, environment, error)) {
+    return false;
+  }
   const auto proxy_host = value("network.proxy_host");
   const auto proxy_port = value("network.proxy_port");
   const auto proxy_scheme = value("network.proxy_scheme");
@@ -994,7 +1037,7 @@ bool ParseYaml(std::string_view contents, const std::string& source,
                  key == "graphics" || key == "performance" ||
                  key == "audio" || key == "window" || key == "input" ||
                  key == "compatibility" || key == "network" ||
-                 key == "overlay" || key == "assets") {
+                 key == "overlay" || key == "assets" || key == "launcher") {
         valid = ReadMapping(&document, value_node, key, values, error);
       } else if (key == "integrations") {
         valid = ReadNestedMapping(&document, value_node, key, 2, values, error);
@@ -1293,6 +1336,10 @@ bool ExportRuntimeConfigEnvironment(const RuntimeConfig& config,
           "MOCKTAIL_CONTROLLER_DEADZONE",
           std::to_string(config.input_capabilities().controller_deadzone),
           error) &&
+      SetEnvironmentValue("NIGHTCAP_SERVER_HISTORY",
+                          std::to_string(config.server_history()), error) &&
+      SetEnvironmentValue("NIGHTCAP_OPEN_GAME_DIRECTLY",
+                          config.open_game_directly() ? "1" : "0", error) &&
       SetEnvironmentValue("MOCKTAIL_DESKTOP_PLAYABILITY",
                           config.desktop_playability() ? "1" : "0", error) &&
       SetEnvironmentValue("MOCKTAIL_FRAME_RATE_LIMIT",
