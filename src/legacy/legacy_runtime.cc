@@ -62,6 +62,7 @@
 #include "libc_shim/libc_shim.h"
 #include "linker/linker.h"
 #include "mocktail/audio/roblox_output_device_bridge.h"
+#include "runtime/runtime_config_store.h"
 #include "mocktail/audio/sdl_audio_capture.h"
 #include "mocktail/audio/sdl_audio_sink.h"
 #include "mocktail/graphics/bionic_egl_bridge.h"
@@ -5054,6 +5055,15 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
   nightcap::session::ServerHistoryRecorder server_history(
       std::move(server_history_options));
   server_history.Start();
+  mocktail::audio::RobloxOutputDeviceBridge::SetInputPickObserver(
+      +[](const std::string& target) {
+        const auto saved = mocktail::runtime::SaveRuntimeConfigString(
+            CurrentRuntimePaths().config_file(), "audio.input_device", target);
+        if (!saved) {
+          std::fprintf(stderr, "  [audio-menu] microphone pick not saved: %s\n",
+                       saved.error.c_str());
+        }
+      });
   nightcap::plugins::NightcapPlugins plugins(
       process_environment, CurrentRuntimePaths().config_root(),
       CurrentRuntimePaths().config_file(), CurrentRuntimePaths().data_root(),
@@ -6160,6 +6170,12 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
                          reinterpret_cast<void*>(mocktail_bionic_sendto_chk));
   linker::RegisterSymbol("recvfrom",
                          reinterpret_cast<void*>(mocktail_bionic_recvfrom));
+  linker::RegisterSymbol("recvmsg",
+                         reinterpret_cast<void*>(mocktail_bionic_recvmsg));
+  linker::RegisterSymbol("sendmmsg",
+                         reinterpret_cast<void*>(mocktail_bionic_sendmmsg));
+  linker::RegisterSymbol("recvmmsg",
+                         reinterpret_cast<void*>(mocktail_bionic_recvmmsg));
   linker::RegisterSymbol("mprotect", reinterpret_cast<void*>(mocktail_mprotect));
   linker::RegisterSymbol("pthread_condattr_init",
                          reinterpret_cast<void*>(mocktail_pthread_condattr_init));
