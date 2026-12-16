@@ -715,6 +715,114 @@ TEST(SdlAudioSinkTest, ReleaseLeadBuildsWhenAPullTakesBothBuffers) {
                                 << " bytes";
 }
 
+namespace {
+
+struct TimedReleaseProbe {
+  std::mutex mutex;
+  std::condition_variable cv;
+  std::vector<std::pair<const void*, std::chrono::steady_clock::time_point>>
+      releases;
+  std::vector<std::thread::id> release_threads;
+};
+
+void TimedBufferReleased(void* context, const void* data, std::size_t) {
+  auto* probe = static_cast<TimedReleaseProbe*>(context);
+  {
+    std::lock_guard<std::mutex> lock(probe->mutex);
+    probe->releases.emplace_back(data, std::chrono::steady_clock::now());
+    probe->release_threads.push_back(std::this_thread::get_id());
+  }
+  probe->cv.notify_all();
+}
+
+}  // namespace
+
+// Releasing a buffer from inside its own Enqueue sends the producer straight
+// into the next mix, so mixes come in bursts as soon as the queue dips below
+// the lead. With many sounds playing each mix takes longer, and a burst
+// holds the mixer's lock long enough to delay or lose sound triggers on
+// other threads. Releases belong to device pulls, on the device thread.
+TEST(SdlAudioSinkTest, ReleaseLeadDoesNotReleaseOnTheEnqueueThread) {
+  ASSERT_EQ(setenv("SDL_AUDIO_DEVICE_SAMPLE_FRAMES", "1024", 1), 0);
+  ASSERT_TRUE(InitializeSdlAudioSubsystem().ok());
+  SdlAudioSinkOptions options;
+  options.source_spec = {48000, 2, PcmSampleFormat::kSigned16LittleEndian};
+  options.start_paused = false;
+  options.release_lead_bytes = 48000 * 4 / 20;
+  std::unique_ptr<AudioSink> sink;
+  ASSERT_TRUE(CreateSdlAudioSink(options, &sink).ok());
+
+  const std::vector<std::int16_t> samples(1024 * 2, 100);
+  TimedReleaseProbe probe;
+  const std::thread::id enqueue_thread = std::this_thread::get_id();
+  ASSERT_TRUE(sink->Enqueue({samples.data(), samples.size() * 2,
+                             &TimedBufferReleased, &probe})
+                  .ok());
+  {
+    std::lock_guard<std::mutex> lock(probe.mutex);
+    for (const std::thread::id id : probe.release_threads) {
+      EXPECT_NE(id, enqueue_thread)
+          << "buffer released synchronously by its own Enqueue";
+    }
+  }
+  {
+    std::unique_lock<std::mutex> lock(probe.mutex);
+    ASSERT_TRUE(probe.cv.wait_for(lock, 2s,
+                                  [&probe] { return !probe.releases.empty(); }))
+        << "pull never released the buffer";
+  }
+  sink->Shutdown();
+  sink.reset();
+  EXPECT_TRUE(ShutdownSdlAudioSubsystem().ok());
+  unsetenv("SDL_AUDIO_DEVICE_SAMPLE_FRAMES");
+}
+
+// Held buffers must come back at the consumption rate, not all on the pull
+// that first drops the queue below the lead: each pull may only release
+// enough that released-but-unplayed audio stays within the lead.
+TEST(SdlAudioSinkTest, ReleaseLeadPacesReleasesAcrossPulls) {
+  ASSERT_EQ(setenv("SDL_AUDIO_DEVICE_SAMPLE_FRAMES", "1024", 1), 0);
+  ASSERT_TRUE(InitializeSdlAudioSubsystem().ok());
+  SdlAudioSinkOptions options;
+  options.source_spec = {48000, 2, PcmSampleFormat::kSigned16LittleEndian};
+  options.start_paused = true;
+  options.release_lead_bytes = 48000 * 4 / 20;
+  std::unique_ptr<AudioSink> sink;
+  ASSERT_TRUE(CreateSdlAudioSink(options, &sink).ok());
+
+  std::vector<std::vector<std::int16_t>> buffers(
+      4, std::vector<std::int16_t>(1024 * 2, 100));
+  TimedReleaseProbe probe;
+  for (const auto& buffer : buffers) {
+    ASSERT_TRUE(sink->Enqueue({buffer.data(), buffer.size() * 2,
+                               &TimedBufferReleased, &probe})
+                    .ok());
+  }
+  ASSERT_TRUE(sink->Resume().ok());
+  {
+    std::unique_lock<std::mutex> lock(probe.mutex);
+    ASSERT_TRUE(probe.cv.wait_for(
+        lock, 2s, [&probe, &buffers] {
+          return probe.releases.size() == buffers.size();
+        }))
+        << "only " << probe.releases.size() << " of " << buffers.size()
+        << " buffers were released";
+    for (std::size_t i = 0; i < buffers.size(); ++i) {
+      EXPECT_EQ(probe.releases[i].first, buffers[i].data())
+          << "release " << i << " is out of order";
+    }
+    // One 1024-frame pull is ~21 ms of audio; releasing all four buffers on
+    // one pull would land the last within a few ms of the first.
+    EXPECT_GE(probe.releases.back().second - probe.releases.front().second,
+              25ms)
+        << "all held buffers were released in one burst";
+  }
+  sink->Shutdown();
+  sink.reset();
+  EXPECT_TRUE(ShutdownSdlAudioSubsystem().ok());
+  unsetenv("SDL_AUDIO_DEVICE_SAMPLE_FRAMES");
+}
+
 TEST(OpenSlQueueTest, ClearSuppressesCallbacksForDiscardedBuffers) {
   auto controlled = std::make_unique<ControlledAudioSink>();
   std::unique_ptr<OpenSlSimpleBufferQueueAdapter> adapter;

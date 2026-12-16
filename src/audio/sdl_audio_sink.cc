@@ -265,24 +265,19 @@ class SdlAudioSink final : public AudioSink {
     }
 
     bool queued = false;
-    bool release_now = false;
     if (buffer.release_callback != nullptr && release_lead_bytes_ > 0) {
+      // SDL copies the data, so the producer may reuse its buffer as soon as
+      // it is released. Releases are paced by device pulls (see
+      // ReleaseReadyAfterPull), never from here: returning a buffer during
+      // its own enqueue makes the producer mix the next buffer at once, in
+      // bursts that starve sound triggers behind the mixer's lock.
       queued = SDL_PutAudioStreamData(stream, buffer.data,
                                       static_cast<int>(buffer.size_bytes));
       if (queued) {
-        // Below the lead while playing, return it at once: the producer has
-        // few buffers, so releasing only on pulls caps it at one batch per
-        // pull. Otherwise the device's next pull releases it.
-        const int pending = SDL_GetAudioStreamQueued(stream);
-        release_now = pending >= 0 &&
-                      static_cast<std::size_t>(pending) <= release_lead_bytes_ &&
-                      !SDL_AudioStreamDevicePaused(stream);
-        if (!release_now) {
-          std::lock_guard<std::mutex> lock(held_mutex_);
-          held_.push_back(HeldBuffer{buffer.release_callback,
-                                     buffer.release_context, buffer.data,
-                                     buffer.size_bytes});
-        }
+        std::lock_guard<std::mutex> lock(held_mutex_);
+        held_.push_back(HeldBuffer{buffer.release_callback,
+                                   buffer.release_context, buffer.data,
+                                   buffer.size_bytes});
       }
     } else if (buffer.release_callback == nullptr) {
       queued = SDL_PutAudioStreamData(stream, buffer.data,
@@ -311,10 +306,6 @@ class SdlAudioSink final : public AudioSink {
                                              ? "SDL_PutAudioStreamData"
                                              : "SDL_PutAudioStreamDataNoCopy");
     EndCall();
-    if (release_now) {
-      buffer.release_callback(buffer.release_context, buffer.data,
-                              buffer.size_bytes);
-    }
     return status;
   }
 
@@ -355,9 +346,17 @@ class SdlAudioSink final : public AudioSink {
   }
 
   Status Flush() override {
-    return WithStream("SDL_FlushAudioStream", [](SDL_AudioStream* stream) {
-      return SDL_FlushAudioStream(stream);
-    });
+    const Status status =
+        WithStream("SDL_FlushAudioStream", [](SDL_AudioStream* stream) {
+          return SDL_FlushAudioStream(stream);
+        });
+    if (status.ok()) {
+      // The flushed audio will never be pulled, so it must not keep counting
+      // as released ahead of playback.
+      std::lock_guard<std::mutex> lock(held_mutex_);
+      released_ahead_bytes_ = 0;
+    }
+    return status;
   }
 
   Status Clear() override {
@@ -366,6 +365,10 @@ class SdlAudioSink final : public AudioSink {
           return SDL_ClearAudioStream(stream);
         });
     std::deque<HeldBuffer> held = TakeHeld();
+    {
+      std::lock_guard<std::mutex> lock(held_mutex_);
+      released_ahead_bytes_ = 0;
+    }
     ReleaseHeld(&held);
     return status;
   }
@@ -532,12 +535,7 @@ class SdlAudioSink final : public AudioSink {
           std::memory_order_relaxed);
       sink->underrun_pulls_.fetch_add(1, std::memory_order_relaxed);
     }
-    if (sink->release_lead_bytes_ > 0 &&
-        static_cast<std::size_t>(std::max(queued - total_amount, 0)) <=
-            sink->release_lead_bytes_) {
-      std::deque<HeldBuffer> held = sink->TakeHeld();
-      sink->ReleaseHeld(&held);
-    }
+    sink->ReleaseReadyAfterPull(total_amount);
   }
 
  private:
@@ -553,6 +551,41 @@ class SdlAudioSink final : public AudioSink {
     std::lock_guard<std::mutex> lock(held_mutex_);
     held.swap(held_);
     return held;
+  }
+
+  // Returns held buffers to the producer after a device pull of
+  // `consumed_bytes` (in this stream's input format). Released buffers are
+  // the oldest queued audio, so the pull consumes them first:
+  // `released_ahead_bytes_` is counted down by the pull and back up by each
+  // release. Only buffers that keep the ahead amount within the lead are
+  // released (always at least one, so an oversized buffer cannot wedge the
+  // queue), which spreads producer callbacks at the consumption rate --
+  // roughly one mix per pull -- instead of releasing every held buffer in
+  // one burst on each pull. Bursts make the producer mix several buffers
+  // back to back, and each mix's cost grows with the number of sounds
+  // playing, so triggers on other threads wait out the whole burst and
+  // short overlapping sounds arrive late or not at all.
+  void ReleaseReadyAfterPull(int consumed_bytes) {
+    if (release_lead_bytes_ == 0 || consumed_bytes <= 0) {
+      return;
+    }
+    std::deque<HeldBuffer> ready;
+    {
+      std::lock_guard<std::mutex> lock(held_mutex_);
+      const auto consumed = static_cast<std::size_t>(consumed_bytes);
+      released_ahead_bytes_ = consumed >= released_ahead_bytes_
+                                  ? 0
+                                  : released_ahead_bytes_ - consumed;
+      while (!held_.empty() &&
+             (released_ahead_bytes_ == 0 ||
+              released_ahead_bytes_ + held_.front().size_bytes <=
+                  release_lead_bytes_)) {
+        released_ahead_bytes_ += held_.front().size_bytes;
+        ready.push_back(held_.front());
+        held_.pop_front();
+      }
+    }
+    ReleaseHeld(&ready);
   }
 
   static void ReleaseHeld(std::deque<HeldBuffer>* held) {
@@ -643,6 +676,9 @@ class SdlAudioSink final : public AudioSink {
   // Leaf lock: SDL is never called while it is held.
   std::mutex held_mutex_;
   std::deque<HeldBuffer> held_;
+  // Bytes released to the producer whose audio the device has not pulled
+  // yet. Guarded by held_mutex_; only ever counts up in ReleaseReadyAfterPull.
+  std::size_t released_ahead_bytes_ = 0;
   std::atomic<bool> started_{false};
   std::atomic<std::uint64_t> underrun_bytes_{0};
   std::atomic<std::uint64_t> underrun_pulls_{0};

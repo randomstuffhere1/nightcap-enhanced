@@ -58,9 +58,11 @@ struct SdlAudioSinkOptions {
                                std::size_t *size_bytes) = nullptr;
   void *data_needed_context = nullptr;
 
-  // Copies borrowed buffers and returns each one while at most this many
-  // bytes are queued, so the producer mixes ahead. Zero holds a borrowed
-  // buffer until SDL has played it.
+  // Copies borrowed buffers and returns them ahead of playback, paced by
+  // device pulls so at most this many released-but-unplayed bytes are
+  // outstanding (one buffer always allowed), so the producer mixes ahead
+  // without burst-mixing. Zero holds a borrowed buffer until SDL has
+  // played it.
   std::size_t release_lead_bytes = 0;
 };
 
