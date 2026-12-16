@@ -72,7 +72,7 @@ bool QueryLock(void* context, MouseLock* lock) {
   auto* state = static_cast<LockState*>(context);
   lock->center = state->center;
   lock->reports_current_position = true;
-  lock->current_position = lock->probe_current_position;
+  lock->current_position = true;
   return true;
 }
 
@@ -165,6 +165,14 @@ class WindowEventPumpTest : public ::testing::Test {
     }
     ++g_presented_frames;
     g_now_ms += 4;
+  }
+
+  // Lets the 50 ms right-drag release hold expire, applies the restore, and
+  // drains the pointer event the warp queues.
+  void FinishRelease() {
+    g_now_ms += 50;
+    Frame();
+    Drain();
   }
 
   void PushMotion(float x, float y, float delta_x, float delta_y) {
@@ -269,6 +277,7 @@ TEST_F(WindowEventPumpTest, ReleaseEndsTheDragWithOneRestoreAtThePressPoint) {
   PushMotion(400.0f, 300.0f, 40.0f, 12.0f);
   PushButton(SDL_BUTTON_RIGHT, false, 400.0f, 300.0f);
   Drain();
+  FinishRelease();
 
   EXPECT_FALSE(owner_->captured());
   EXPECT_FALSE(SDL_GetWindowRelativeMouseMode(window_));
@@ -300,6 +309,7 @@ TEST_F(WindowEventPumpTest, MotionAfterTheReleaseIsNotLookInput) {
   PushMotion(400.0f, 300.0f, 120.0f, 40.0f);
   PushButton(SDL_BUTTON_RIGHT, false, 400.0f, 300.0f);
   Drain();
+  FinishRelease();
   ASSERT_FALSE(owner_->captured());
 
   // Releasing mid-drag leaves the client's own motion behind the restore: a
@@ -351,6 +361,7 @@ TEST_F(WindowEventPumpTest, EveryDragRestoresToItsOwnPressPoint) {
     Drain();
     PushButton(SDL_BUTTON_RIGHT, false, press_x, press_y);
     Drain();
+    FinishRelease();
     ASSERT_FALSE(owner_->captured()) << "drag " << drag;
 
     EXPECT_FLOAT_EQ(PointerX(), press_x) << "drag " << drag;
@@ -419,6 +430,7 @@ TEST_F(WindowEventPumpTest, FirstPersonDragThenThirdPersonDragRestoresItsOwnPoin
   Drain();
   PushButton(SDL_BUTTON_RIGHT, false, 620.0f, 180.0f);
   Drain();
+  FinishRelease();
   EXPECT_FALSE(owner_->captured());
   EXPECT_FLOAT_EQ(PointerX(), 620.0f);
   EXPECT_FLOAT_EQ(PointerY(), 180.0f);

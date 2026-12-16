@@ -10,9 +10,11 @@
 #include <cmath>
 #include <cstdlib>
 #include <ctime>
+#include <filesystem>
 #include <iostream>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <string>
@@ -54,8 +56,10 @@ struct Launcher {
   GtkWidget* backdrop = nullptr;
   GtkWidget* scene = nullptr;
   GtkWidget* picture = nullptr;
-  // The picture shown or loading, so a refresh does not decode it again.
+  // The picture shown or loading, so a refresh does not decode it again unless
+  // the file changed.
   std::string picture_path;
+  std::filesystem::file_time_type picture_time;
   GtkWidget* version_slot = nullptr;
   GtkWidget* quick = nullptr;
   GtkWidget* edit = nullptr;
@@ -65,6 +69,7 @@ struct Launcher {
   GtkWidget* skip = nullptr;
   GtkWidget* play = nullptr;
   bool game_running = false;
+  bool updating = false;
   bool hovered = false;
   bool filling = false;
   guint refresh_source = 0;
@@ -76,9 +81,10 @@ struct Launcher {
   std::map<std::int64_t, GdkTexture*> icons;
   std::thread fetcher;
   std::atomic<bool> cancel_fetch{false};
-  std::atomic<unsigned> fetched{0};
   std::atomic<bool> fetch_done{false};
-  unsigned fetched_shown = 0;
+  // Places the fetcher stored since the last tick; only they are redrawn.
+  std::mutex landed_mutex;
+  std::vector<std::int64_t> landed;
   guint fetch_timer = 0;
   // Each card and row shown, so arriving names and icons fill them in place
   // and keep keyboard focus.
@@ -158,6 +164,14 @@ GdkTexture* PlaceIcon(Launcher* launcher, std::int64_t place_id) {
   return texture;
 }
 
+void ForgetPlace(Launcher* launcher, std::int64_t place_id) {
+  if (const auto icon = launcher->icons.find(place_id); icon != launcher->icons.end()) {
+    if (icon->second != nullptr) g_object_unref(icon->second);
+    launcher->icons.erase(icon);
+  }
+  launcher->places.erase(place_id);
+}
+
 void ForgetPlaces(Launcher* launcher) {
   for (auto& [place, texture] : launcher->icons) {
     if (texture != nullptr) g_object_unref(texture);
@@ -222,7 +236,7 @@ GtkWidget* ServerArt(Launcher* launcher, const PastServer& server, bool large) {
     art = frame;
   } else {
     const std::string initials = Initials(server);
-    art = initials.empty() ? gtk_image_new_from_icon_name("applications-games-symbolic")
+    art = initials.empty() ? gtk_image_new_from_icon_name("nightcap-game-symbolic")
                            : gtk_label_new(initials.c_str());
     if (initials.empty()) {
       gtk_image_set_pixel_size(GTK_IMAGE(art), large ? 40 : 18);
@@ -269,7 +283,7 @@ void OnRejoin(GtkButton* button, gpointer user_data) {
 GtkWidget* RejoinButton(Launcher* launcher, const PastServer& server,
                         bool compact) {
   GtkWidget* button =
-      compact ? gtk_button_new_from_icon_name("media-playback-start-symbolic")
+      compact ? gtk_button_new_from_icon_name("nightcap-play-symbolic")
               : gtk_button_new_with_label("Rejoin");
   if (compact) {
     gtk_widget_add_css_class(button, "circular");
@@ -565,7 +579,10 @@ void OnPickDone(GtkButton* button, gpointer user_data) {
   picker->launcher->host.save(
       kQuickSettingsKey,
       saved == FormatQuickSettings(ChosenQuickSettings("")) ? "" : saved);
+  // Tiles set from saved values must not save them again.
+  picker->launcher->filling = true;
   FillQuick(picker->launcher);
+  picker->launcher->filling = false;
   OnPickCancel(button, nullptr);
 }
 
@@ -836,10 +853,10 @@ void OnPictureLoaded(GObject* source, GAsyncResult* result, gpointer) {
   GError* error = nullptr;
   auto* texture =
       static_cast<GdkTexture*>(g_task_propagate_pointer(G_TASK(result), &error));
-  const auto* wanted =
-      static_cast<const char*>(g_object_get_data(G_OBJECT(picture), "wanted"));
-  if (wanted == nullptr || g_strcmp0(wanted, path) != 0) {
-    // Another picture was chosen while this one loaded.
+  // Every load, of a new path or a changed file, takes the next number; a
+  // slower earlier one must not land over it.
+  if (g_object_get_data(G_OBJECT(picture), "load") !=
+      g_object_get_data(G_OBJECT(result), "load")) {
     if (texture != nullptr) g_object_unref(texture);
     g_clear_error(&error);
     return;
@@ -848,7 +865,11 @@ void OnPictureLoaded(GObject* source, GAsyncResult* result, gpointer) {
     std::cerr << "  [launcher] Home's picture " << FileName(path) << ": "
               << (error != nullptr ? error->message : "unreadable") << "; showing Off\n";
     g_clear_error(&error);
-    auto* banner = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(picture), "banner"));
+    // The task keeps the picture alive, not the banner: a closed window
+    // unparents both.
+    GtkWidget* backdrop = gtk_widget_get_parent(picture);
+    GtkWidget* banner = backdrop != nullptr ? gtk_widget_get_parent(backdrop) : nullptr;
+    if (banner == nullptr) return;
     g_object_set_data(G_OBJECT(banner), "picture-failed", GINT_TO_POINTER(1));
     ShowBackground(banner, HomeBackground::kOff);
     return;
@@ -863,14 +884,23 @@ void FillBackground(Launcher* launcher) {
       launcher->host.value(kHomeBackgroundImageKey),
       std::getenv(kHomeBackgroundImageVariable));
   GtkWidget* banner = launcher->banner;
-  if (choice.kind == HomeBackground::kCustom && choice.image != launcher->picture_path) {
+  std::error_code time_error;
+  const std::filesystem::file_time_type picture_time =
+      choice.kind == HomeBackground::kCustom
+          ? std::filesystem::last_write_time(choice.image, time_error)
+          : std::filesystem::file_time_type();
+  if (choice.kind == HomeBackground::kCustom &&
+      (choice.image != launcher->picture_path || picture_time != launcher->picture_time)) {
     launcher->picture_path = choice.image;
+    launcher->picture_time = picture_time;
     g_object_set_data(G_OBJECT(banner), "picture-failed", nullptr);
     gtk_picture_set_paintable(GTK_PICTURE(launcher->picture), nullptr);
-    g_object_set_data_full(G_OBJECT(launcher->picture), "wanted",
-                           g_strdup(choice.image.c_str()), g_free);
+    const gpointer load = GUINT_TO_POINTER(
+        GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(launcher->picture), "load")) + 1);
+    g_object_set_data(G_OBJECT(launcher->picture), "load", load);
     GTask* task = g_task_new(launcher->picture, nullptr, OnPictureLoaded, nullptr);
     g_task_set_task_data(task, g_strdup(choice.image.c_str()), g_free);
+    g_object_set_data(G_OBJECT(task), "load", load);
     g_task_run_in_thread(task, LoadPicture);
     g_object_unref(task);
   }
@@ -890,9 +920,9 @@ void FillBackground(Launcher* launcher) {
 
 void FillStatus(Launcher* launcher) {
   const bool ready = !launcher->host.roblox_version.empty();
-  const std::string text = launcher->game_running ? "Nightcap is running"
-                           : ready ? "Ready · Roblox " + launcher->host.roblox_version
-                                   : "Roblox downloads when you play";
+  const std::string text =
+      HomeStatusText(launcher->game_running, launcher->host.roblox_version,
+                     launcher->host.roblox_download_bytes);
   gtk_label_set_text(GTK_LABEL(launcher->status_title), text.c_str());
   gtk_widget_remove_css_class(launcher->status_dot, ready ? "warn" : "ok");
   gtk_widget_add_css_class(launcher->status_dot, ready ? "ok" : "warn");
@@ -901,7 +931,7 @@ void FillStatus(Launcher* launcher) {
 GtkWidget* ShelfEmpty() {
   GtkWidget* empty = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
   gtk_widget_add_css_class(empty, "shelf-empty");
-  GtkWidget* icon = gtk_image_new_from_icon_name("document-open-recent-symbolic");
+  GtkWidget* icon = gtk_image_new_from_icon_name("nightcap-history-symbolic");
   gtk_image_set_pixel_size(GTK_IMAGE(icon), 40);
   gtk_widget_add_css_class(icon, "dim-label");
   gtk_widget_set_margin_bottom(icon, 6);
@@ -1043,7 +1073,6 @@ GtkWidget* BuildBanner(Launcher* launcher) {
   g_object_set_data(G_OBJECT(banner), "fill", fill);
   g_object_set_data(G_OBJECT(banner), "picture", launcher->picture);
   g_object_set_data(G_OBJECT(banner), "shade", shade);
-  g_object_set_data(G_OBJECT(launcher->picture), "banner", banner);
 
   GtkWidget* content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
   gtk_widget_set_margin_start(content, kPageMargin);
@@ -1092,7 +1121,7 @@ GtkWidget* BuildBanner(Launcher* launcher) {
   launcher->edit = gtk_button_new();
   GtkWidget* edit_content = adw_button_content_new();
   adw_button_content_set_icon_name(ADW_BUTTON_CONTENT(edit_content),
-                                   "document-edit-symbolic");
+                                   "nightcap-edit-symbolic");
   adw_button_content_set_label(ADW_BUTTON_CONTENT(edit_content), "Edit");
   gtk_button_set_child(GTK_BUTTON(launcher->edit), edit_content);
   gtk_widget_add_css_class(launcher->edit, "flat");
@@ -1164,7 +1193,6 @@ GtkWidget* BuildHome(Launcher* launcher) {
   gtk_box_append(GTK_BOX(page), below);
 
   GtkWidget* scrolled = Scrolled(page);
-  gtk_widget_add_css_class(scrolled, "home-page");
   g_signal_connect(scrolled, "map", G_CALLBACK(OnHomeMapped), launcher);
   return scrolled;
 }
@@ -1210,7 +1238,7 @@ void FillServers(Launcher* launcher) {
   if (days.empty()) {
     const bool off = launcher->host.value("launcher.server_history") == "0";
     GtkWidget* empty = adw_status_page_new();
-    adw_status_page_set_icon_name(ADW_STATUS_PAGE(empty), "network-server-symbolic");
+    adw_status_page_set_icon_name(ADW_STATUS_PAGE(empty), "nightcap-servers-symbolic");
     adw_status_page_set_title(ADW_STATUS_PAGE(empty),
                               off ? "Server history is off" : "No servers yet");
     adw_status_page_set_description(
@@ -1246,9 +1274,11 @@ void FillServers(Launcher* launcher) {
   }
 }
 
-// Swaps in the names and icons that arrived. Nothing focusable is replaced.
-void UpdatePlaceViews(Launcher* launcher, std::vector<Launcher::PlaceView>* views) {
+// Fills in `changed` places' names and icons; never replaces a focusable widget.
+void UpdatePlaceViews(Launcher* launcher, std::vector<Launcher::PlaceView>* views,
+                      const std::set<std::int64_t>& changed) {
   for (Launcher::PlaceView& view : *views) {
+    if (changed.count(view.server.place_id) == 0) continue;
     LoadPlaces(launcher, {view.server});
     const PastServer server = Shown(launcher, view.server);
     const std::string name = ServerName(server);
@@ -1261,8 +1291,9 @@ void UpdatePlaceViews(Launcher* launcher, std::vector<Launcher::PlaceView>* view
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(view.holder), name.c_str());
       }
     }
+    // Rebuilt whenever there is an icon: a landed place's file may be new.
     const bool has_icon = PlaceIcon(launcher, server.place_id) != nullptr;
-    if (has_icon == view.has_icon) continue;
+    if (!has_icon && !view.has_icon) continue;
     view.has_icon = has_icon;
     GtkWidget* art = ServerArt(launcher, server, view.large);
     if (view.large) {
@@ -1277,15 +1308,20 @@ void UpdatePlaceViews(Launcher* launcher, std::vector<Launcher::PlaceView>* view
 
 gboolean OnLookupTick(gpointer user_data) {
   auto* launcher = static_cast<Launcher*>(user_data);
+  // Read before taking the list: once done, nothing more lands after it.
   const bool done = launcher->fetch_done.load();
-  const unsigned fetched = launcher->fetched.load();
-  if (fetched != launcher->fetched_shown) {
-    launcher->fetched_shown = fetched;
-    ForgetPlaces(launcher);
-    UpdatePlaceViews(launcher, &launcher->shelf_views);
-    UpdatePlaceViews(launcher, &launcher->server_views);
+  std::vector<std::int64_t> landed;
+  {
+    std::lock_guard<std::mutex> lock(launcher->landed_mutex);
+    landed.swap(launcher->landed);
   }
-  if (done && launcher->fetched.load() == launcher->fetched_shown) {
+  if (!landed.empty()) {
+    const std::set<std::int64_t> changed(landed.begin(), landed.end());
+    for (const std::int64_t place : changed) ForgetPlace(launcher, place);
+    UpdatePlaceViews(launcher, &launcher->shelf_views, changed);
+    UpdatePlaceViews(launcher, &launcher->server_views, changed);
+  }
+  if (done) {
     launcher->fetch_timer = 0;
     return G_SOURCE_REMOVE;
   }
@@ -1320,6 +1356,7 @@ void StartPlaceLookups(Launcher* launcher) {
   launcher->fetcher = std::thread([launcher, wanted, dir] {
     const auto started = std::chrono::steady_clock::now();
     std::atomic<bool>* cancel = &launcher->cancel_fetch;
+    unsigned looked_up = 0;
     unsigned named = 0;
     for (const std::int64_t place : wanted) {
       const nightcap::places::PlaceMetadata found =
@@ -1336,11 +1373,13 @@ void StartPlaceLookups(Launcher* launcher) {
         std::cerr << "  [launcher] place " << place << ": " << error << '\n';
       }
       if (!found.name.empty()) ++named;
-      launcher->fetched.fetch_add(1);
+      ++looked_up;
+      std::lock_guard<std::mutex> lock(launcher->landed_mutex);
+      launcher->landed.push_back(place);
     }
     const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() - started);
-    std::cerr << "  [launcher] looked up " << launcher->fetched.load() << " of "
+    std::cerr << "  [launcher] looked up " << looked_up << " of "
               << wanted.size() << " places, " << named << " found, in "
               << elapsed.count() << " ms\n";
     launcher->fetch_done = true;
@@ -1441,7 +1480,7 @@ GtkWidget* BuildBar(Launcher* launcher) {
   GtkWidget* play = gtk_button_new();
   GtkWidget* play_content = adw_button_content_new();
   adw_button_content_set_icon_name(ADW_BUTTON_CONTENT(play_content),
-                                   "media-playback-start-symbolic");
+                                   "nightcap-play-symbolic");
   adw_button_content_set_label(ADW_BUTTON_CONTENT(play_content), "Play");
   gtk_button_set_child(GTK_BUTTON(play), play_content);
   gtk_widget_add_css_class(play, "suggested-action");
@@ -1502,13 +1541,28 @@ LauncherPages BuildLauncherPages(LauncherHost host) {
       launcher->refresh_source = g_idle_add(OnRefreshIdle, launcher);
     }
   };
-  pages.set_game_running = [launcher](bool running) {
+  const auto fill_play = [launcher] {
+    gtk_widget_set_sensitive(launcher->play,
+                             !launcher->game_running && !launcher->updating);
+    gtk_widget_set_tooltip_text(launcher->play,
+                                launcher->game_running ? "Nightcap is already running"
+                                : launcher->updating   ? "Roblox is updating"
+                                                       : nullptr);
+  };
+  pages.set_game_running = [launcher, fill_play](bool running) {
     if (launcher->game_running == running) return;
     launcher->game_running = running;
     FillStatus(launcher);
-    gtk_widget_set_sensitive(launcher->play, !running);
-    gtk_widget_set_tooltip_text(launcher->play,
-                                running ? "Nightcap is already running" : nullptr);
+    fill_play();
+  };
+  pages.set_updating = [launcher, fill_play](bool updating) {
+    launcher->updating = updating;
+    fill_play();
+  };
+  pages.set_roblox_version = [launcher](const std::string& version) {
+    launcher->host.roblox_version = version;
+    if (!version.empty()) launcher->host.roblox_download_bytes = 0;
+    FillStatus(launcher);
   };
   return pages;
 }

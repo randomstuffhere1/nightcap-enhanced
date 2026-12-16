@@ -540,9 +540,7 @@ struct ImageRecord {
   // Application-side level-0 extent; mip extents derive from it.
   std::uint32_t width = 0;
   std::uint32_t height = 0;
-  // Replacement pixels chosen from the level-0 upload; smaller mip levels
-  // are resampled from it.
-  std::shared_ptr<const RgbaImage> override;
+  std::shared_ptr<const RgbaImage> override_image;
   EmulatedTextureBytes bytes;
   // The host image is BC7/BC4/BC5 and uploads are transcoded on the GPU.
   bool transcoded = false;
@@ -2235,13 +2233,13 @@ struct VulkanEtc2Emulation::State {
       std::lock_guard<std::mutex> lock(mutex);
       const auto record = images.find(upload.image);
       if (record != images.end()) {
-        record->second.override = replacement;
+        record->second.override_image = replacement;
       }
     } else {
       std::lock_guard<std::mutex> lock(mutex);
       const auto record = images.find(upload.image);
       if (record != images.end()) {
-        replacement = record->second.override;
+        replacement = record->second.override_image;
       }
     }
     return replacement;
@@ -2273,11 +2271,11 @@ struct VulkanEtc2Emulation::State {
       ResampleRgba(*replacement, upload.target_width, upload.target_height,
                    upload.target);
     } else if (upload.widened) {
-      StoreScaledUpload(upload, compressed);
-      const std::vector<std::uint8_t> blocks = WidenedBlocks(upload, compressed);
+      const std::shared_ptr<const std::vector<std::uint8_t>> blocks =
+          WidenedBlocks(upload, compressed, StoreScaledUpload(upload, compressed));
       std::vector<std::uint8_t> mip(std::size_t{upload.source_width} *
                                     upload.source_height * 4);
-      if (!DecodeEtcImage(upload.format, blocks.data(), blocks.size(),
+      if (!DecodeEtcImage(upload.format, blocks->data(), blocks->size(),
                           upload.source_width, upload.source_height,
                           mip.data(), mip.size())) {
         LogFailure("could not decode a widened upload");
@@ -2310,18 +2308,20 @@ struct VulkanEtc2Emulation::State {
 
   void EmitScaleSource(const PendingUpload& upload,
                        const std::uint8_t* compressed) {
-    StoreScaledUpload(upload, compressed);
+    std::shared_ptr<const std::vector<std::uint8_t>> stored =
+        StoreScaledUpload(upload, compressed);
     const std::size_t block_bytes = EtcBlockBytes(upload.format);
     const std::size_t pitch = std::size_t{upload.scale_row_blocks} * block_bytes;
     std::uint8_t* blocks = upload.target + kEtc2ScaleHeaderBytes;
     const std::uint32_t header[4] = {upload.source_width, upload.source_height,
                                      upload.scale_row_blocks * 4, 0};
     if (upload.widened) {
-      const std::vector<std::uint8_t> mip = WidenedBlocks(upload, compressed);
+      const std::shared_ptr<const std::vector<std::uint8_t>> mip =
+          WidenedBlocks(upload, compressed, std::move(stored));
       const std::size_t own = (std::size_t{upload.source_width} + 3) / 4 *
                               block_bytes;
       for (std::uint32_t row = 0; row < (upload.source_height + 3) / 4; ++row) {
-        std::memcpy(blocks + row * pitch, mip.data() + row * own, own);
+        std::memcpy(blocks + row * pitch, mip->data() + row * own, own);
       }
     } else {
       const std::size_t own = (std::size_t{upload.width} + 3) / 4 * block_bytes;
@@ -2333,9 +2333,14 @@ struct VulkanEtc2Emulation::State {
   }
 
   // A widened upload's whole mip: its kept blocks with the region patched
-  // in. Without kept blocks the region's edge blocks fill the rest.
-  std::vector<std::uint8_t> WidenedBlocks(const PendingUpload& upload,
-                                          const std::uint8_t* compressed) {
+  // in, which `stored` already is when StoreScaledUpload kept them. Without
+  // kept blocks the region's edge blocks fill the rest.
+  std::shared_ptr<const std::vector<std::uint8_t>> WidenedBlocks(
+      const PendingUpload& upload, const std::uint8_t* compressed,
+      std::shared_ptr<const std::vector<std::uint8_t>> stored) {
+    if (stored != nullptr) {
+      return stored;
+    }
     std::shared_ptr<const std::vector<std::uint8_t>> kept;
     ImageRecord record;
     {
@@ -2353,7 +2358,7 @@ struct VulkanEtc2Emulation::State {
     const std::shared_ptr<const std::vector<std::uint8_t>> patched =
         PatchKeptBlocks(kept.get(), record, upload, compressed);
     if (patched != nullptr) {
-      return *patched;
+      return patched;
     }
     LogFailure("rescaled part of an upscaled mip without its kept blocks");
     const std::size_t block_bytes = EtcBlockBytes(upload.format);
@@ -2363,14 +2368,15 @@ struct VulkanEtc2Emulation::State {
     const std::uint32_t region_high = (upload.height + 3) / 4;
     const std::int32_t x = static_cast<std::int32_t>(upload.region_x / 4);
     const std::int32_t y = static_cast<std::int32_t>(upload.region_y / 4);
-    std::vector<std::uint8_t> mip(std::size_t{wide} * high * block_bytes);
+    auto mip =
+        std::make_shared<std::vector<std::uint8_t>>(std::size_t{wide} * high * block_bytes);
     for (std::uint32_t by = 0; by < high; ++by) {
       for (std::uint32_t bx = 0; bx < wide; ++bx) {
         const std::int32_t sx = std::clamp(static_cast<std::int32_t>(bx) - x, 0,
                                            static_cast<std::int32_t>(region_wide) - 1);
         const std::int32_t sy = std::clamp(static_cast<std::int32_t>(by) - y, 0,
                                            static_cast<std::int32_t>(region_high) - 1);
-        std::memcpy(mip.data() + (std::size_t{by} * wide + bx) * block_bytes,
+        std::memcpy(mip->data() + (std::size_t{by} * wide + bx) * block_bytes,
                     compressed + (static_cast<std::size_t>(sy) * region_wide +
                                   static_cast<std::size_t>(sx)) *
                                      block_bytes,
@@ -2380,10 +2386,11 @@ struct VulkanEtc2Emulation::State {
     return mip;
   }
 
-  void StoreScaledUpload(const PendingUpload& upload,
-                         const std::uint8_t* compressed) {
+  // Returns the patched blocks a partial upload stored, else null.
+  std::shared_ptr<const std::vector<std::uint8_t>> StoreScaledUpload(
+      const PendingUpload& upload, const std::uint8_t* compressed) {
     if (upload.top_level) {
-      return;
+      return nullptr;
     }
     if (upload.full_mip) {
       auto blocks = std::make_shared<const std::vector<std::uint8_t>>(
@@ -2408,8 +2415,10 @@ struct VulkanEtc2Emulation::State {
         std::shared_ptr<const std::vector<std::uint8_t>>& kept =
             record->second.blocks[upload.mip_level];
         kept = PatchKeptBlocks(kept.get(), record->second, upload, compressed);
+        return kept;
       }
     }
+    return nullptr;
   }
 
   struct EmitJob {
@@ -2501,7 +2510,7 @@ struct VulkanEtc2Emulation::State {
     for (const EmitJob* job : picks.jobs) {
       const auto record = images.find(job->upload->image);
       if (record != images.end()) {
-        record->second.override = job->replacement;
+        record->second.override_image = job->replacement;
       }
     }
   }
@@ -6307,10 +6316,11 @@ Etc2SubmitWait VulkanEtc2Emulation::PrepareSubmit(
     // Copies behind a running decode queue after it, so the GPU waits
     // instead of this thread.
     const HostDevice* dev = state_->Find(batch_device);
+    const std::uint64_t ticket = state_->TicketTouching(block_copies);
     if (!allow_async || dev == nullptr || dev->timeline == VK_NULL_HANDLE ||
         dev->signal_semaphore == nullptr ||
-        state_->TicketTouching(block_copies) <= state_->CompletedTicket()) {
-      state_->WaitForTicket(state_->TicketTouching(block_copies));
+        ticket <= state_->CompletedTicket()) {
+      state_->WaitForTicket(ticket);
       state_->FillBlockCopies(block_copies);
       return result;
     }
@@ -6332,7 +6342,7 @@ Etc2SubmitWait VulkanEtc2Emulation::PrepareSubmit(
                      batch_dev->signal_semaphore != nullptr;
   // Copies that touch no mip this batch keeps blocks of run now, as they do
   // in a submit without uploads, so kept blocks alone never hold the GPU.
-  if (async && !block_copies.empty() &&
+  if (async && !work.empty() && !block_copies.empty() &&
       std::all_of(work.begin(), work.end(),
                   [](const Work& item) { return item.upload.keep_only; })) {
     std::set<std::pair<VkImage, std::uint32_t>> kept;

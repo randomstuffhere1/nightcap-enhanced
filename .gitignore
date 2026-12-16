@@ -193,12 +193,13 @@ lsan.log*
 
 # Working plans, not part of the shipped documentation
 /docs/plans/
+docs/internal
 
 # AI Agents
 AGENTS.md
 SPECS.md
 
-# Local --profile traces and strace output from performance investigation
+# Local scratch/trace output
 /freeze*.json
 /AA_profile.log
 /pump_stalls_*.log

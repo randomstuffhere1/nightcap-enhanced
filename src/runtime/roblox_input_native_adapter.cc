@@ -4,6 +4,8 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <string>
 #include <utility>
 #include <vector>
@@ -12,8 +14,7 @@ namespace mocktail {
 namespace runtime {
 namespace {
 
-constexpr std::uint8_t kMouseBehaviorLockCenter = 1;
-constexpr std::uint8_t kMouseBehaviorLockCurrentPosition = 2;
+constexpr int kMouseBehaviorLockCurrentPosition = 2;
 
 constexpr char kNativeInputClassName[] =
     "com/roblox/engine/jni/NativeInputInterface";
@@ -166,7 +167,7 @@ bool RobloxInputNativeAdapter::SupportsGamepads() const {
 }
 
 Status RobloxInputNativeAdapter::GetMainWindowMouseLock(
-    RobloxMouseLock* mouse_lock, bool probe_current_position) {
+    RobloxMouseLock* mouse_lock) {
   if (mouse_lock == nullptr) {
     return Status::Error(StatusCode::kInvalidArgument,
                          "mouse lock output is required");
@@ -181,23 +182,15 @@ Status RobloxInputNativeAdapter::GetMainWindowMouseLock(
   mouse_lock->center = symbols_.get_main_window_is_mouse_locked_center(
                            env, native_input_class_) == JNI_TRUE;
   status = CheckJniException(env, "nativeGetMainWindowIsMouseLockedCenter");
-  if (!status.ok() || symbols_.mouse_lock_compare == nullptr ||
-      !probe_current_position) {
+  if (!status.ok() || !symbols_.mouse_behavior.has_value()) {
     return status;
   }
-  // The comparison the game runs against its mouse behaviour is an immediate
-  // in its own code. Rewriting it is the only way to ask whether the behaviour
-  // is the current-position lock, and a thread that calls the function while
-  // the other value is in place sees the wrong answer, so callers only ask
-  // while that answer changes what happens next.
-  volatile std::uint8_t* compare = symbols_.mouse_lock_compare;
-  *compare = kMouseBehaviorLockCurrentPosition;
-  mouse_lock->current_position =
-      symbols_.get_main_window_is_mouse_locked_center(
-          env, native_input_class_) == JNI_TRUE;
-  *compare = kMouseBehaviorLockCenter;
-  mouse_lock->reports_current_position = true;
-  return CheckJniException(env, "nativeGetMainWindowIsMouseLockedCenter");
+  if (const auto behavior = ReadMouseBehavior(*symbols_.mouse_behavior)) {
+    mouse_lock->current_position =
+        *behavior == kMouseBehaviorLockCurrentPosition;
+    mouse_lock->reports_current_position = true;
+  }
+  return status;
 }
 
 Status RobloxInputNativeAdapter::QueryCurrentTextBoxInfo(
@@ -605,6 +598,12 @@ Status RobloxInputRuntime::Initialize(RobloxInputViewport viewport,
                "  [input] typed production input ready: mouse=1 touch=1 "
                "keyboard=1 text=1 gamepad=%d\n",
                SupportsGamepads() ? 1 : 0);
+  const char* trace = std::getenv("NIGHTCAP_INPUT_TRACE");
+  if (trace != nullptr && trace[0] != '\0' && std::strcmp(trace, "0") != 0) {
+    router_.SetTraceEnabled(true);
+    std::fprintf(stderr, "  [input] NIGHTCAP_INPUT_TRACE on: one line per "
+                         "input event\n");
+  }
   return Status::Ok();
 }
 
@@ -664,9 +663,8 @@ bool RobloxInputRuntime::SupportsGamepads() const {
   return adapter_.SupportsGamepads();
 }
 
-Status RobloxInputRuntime::GetMainWindowMouseLock(RobloxMouseLock* lock,
-                                                  bool probe_current_position) {
-  return adapter_.GetMainWindowMouseLock(lock, probe_current_position);
+Status RobloxInputRuntime::GetMainWindowMouseLock(RobloxMouseLock* lock) {
+  return adapter_.GetMainWindowMouseLock(lock);
 }
 
 void RobloxInputRuntime::PlatformEventCallback(

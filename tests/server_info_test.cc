@@ -84,6 +84,15 @@ TEST(ServerInfoTest, HoldsTheNoticeWhileTheGameStutters) {
   EXPECT_FALSE(PresentIntervalsAreSteady(steady, 0));
 }
 
+TEST(ServerInfoTest, TheStatsCardShowsOnlyWithSomethingToShow) {
+  EXPECT_FALSE(StatsHaveSomethingToShow(false, false, 40));
+  EXPECT_FALSE(StatsHaveSomethingToShow(false, true, std::nullopt))
+      << "ping alone, unmeasured: no empty card";
+  EXPECT_TRUE(StatsHaveSomethingToShow(false, true, 40));
+  EXPECT_TRUE(StatsHaveSomethingToShow(true, false, std::nullopt));
+  EXPECT_TRUE(StatsHaveSomethingToShow(true, true, std::nullopt));
+}
+
 TEST(ServerInfoTest, RatesPingForTheSignalBars) {
   EXPECT_EQ(RatePing(38), PingRating::kGood);
   EXPECT_EQ(RatePing(79), PingRating::kGood);

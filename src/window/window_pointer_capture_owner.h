@@ -20,11 +20,6 @@ struct MouseLock {
   bool center = false;
   bool current_position = false;
   bool reports_current_position = false;
-  // Whether the answer to current_position is needed yet. Asking costs a
-  // rewrite of an instruction in the game's own code and putting it back, which
-  // a thread reading it in between sees as the other mouse behaviour, so it is
-  // only asked for while a right-button drag can still start.
-  bool probe_current_position = false;
 };
 
 using MouseLockQueryCallback = bool (*)(void* context, MouseLock* lock);
@@ -152,6 +147,9 @@ class WindowPointerCaptureOwner final {
   static constexpr std::uint64_t kNativeUnlockMs = 250;
   static constexpr std::uint64_t kPositionLockFrames = 10;
   static constexpr std::uint64_t kPositionLockMs = 150;
+  // A camera drag stays captured this long after the release, so a flick that
+  // ends mid-motion does not throw the cursor across the window.
+  static constexpr std::uint64_t kRightDragReleaseHoldMs = 50;
 
   // Both locks are debounces with an anchor: they start on the first report,
   // then hold until both a frame and a time budget have elapsed. Native unlock
@@ -191,6 +189,9 @@ class WindowPointerCaptureOwner final {
   // inputs/outputs, not phases of the same machine, so they stay separate.
   bool right_button_held_ = false;
   bool right_drag_panning_ = false;
+  bool right_drag_capturing_ = false;
+  bool right_release_hold_ = false;
+  std::uint64_t right_release_ms_ = 0;
   // Written by the experience composition, read on the SDL thread.
   std::atomic<bool> game_session_active_{false};
   // One-shot token: armed by a capture change/release, taken by the first

@@ -215,8 +215,7 @@ bool RobloxWindowInputRuntime::MouseLockQueryCallback(void* context,
   }
   RobloxMouseLock roblox_lock;
   if (!static_cast<RobloxWindowInputRuntime*>(context)
-           ->runtime_.GetMainWindowMouseLock(&roblox_lock,
-                                             lock->probe_current_position)
+           ->runtime_.GetMainWindowMouseLock(&roblox_lock)
            .ok()) {
     return false;
   }

@@ -259,21 +259,9 @@ constexpr std::array<Field, 7> kInputFields{
           "MOCKTAIL_DESKTOP_PLAYABILITY", FieldKind::kBooleanDigits},
 };
 
-constexpr std::array<Field, 3> kFleasionPassthroughFields{
-    Field{"integrations.fleasion.proxy_mode",
-          "MOCKTAIL_FLEASION_PROXY_MODE"},
-    Field{"integrations.fleasion.proxy_port", "MOCKTAIL_FLEASION_PROXY_PORT"},
-    Field{"integrations.fleasion.ca_certificate",
-          "MOCKTAIL_FLEASION_CA_CERTIFICATE"},
-};
-
-constexpr std::array<Field, 7> kIntegrationBooleanFields{
+constexpr std::array<Field, 5> kIntegrationBooleanFields{
     Field{"integrations.discord_rpc.enabled",
           "MOCKTAIL_DISCORD_RPC_ENABLED", FieldKind::kBooleanDigits},
-    Field{"integrations.fleasion.enabled", "MOCKTAIL_FLEASION_ENABLED",
-          FieldKind::kBooleanDigits},
-    Field{"integrations.fleasion.clear_cache_on_launch",
-          "MOCKTAIL_FLEASION_CLEAR_CACHE_ON_LAUNCH", FieldKind::kBooleanDigits},
     Field{"integrations.discord_rpc.show_place_name",
           "MOCKTAIL_DISCORD_RPC_SHOW_PLACE_NAME", FieldKind::kBooleanDigits},
     Field{"integrations.discord_rpc.show_elapsed_time",
@@ -399,7 +387,6 @@ bool IsKnownKey(std::string_view key) {
   return Contains(key, kHandledKeys) || Contains(key, kGraphicsFields) ||
          Contains(key, kPerformanceFields) ||
          Contains(key, kWindowAndDeviceFields) || Contains(key, kInputFields) ||
-         Contains(key, kFleasionPassthroughFields) ||
          Contains(key, kIntegrationBooleanFields) ||
          Contains(key, kLauncherFields) ||
          Contains(key, kAuthFields) || Contains(key, kDiscordAppFields) ||
@@ -424,7 +411,14 @@ bool IsKnownKey(std::string_view key) {
          // The fork used to expose the small-texture upscale factor here.
          // Upstream owns the setting and files it under graphics, but a config
          // written by an older build still has to load.
-         key == "performance.small_texture_upscale";
+         key == "performance.small_texture_upscale" ||
+         // Retired with Fleasion: still accepted so old configs load, and
+         // ignored.
+         key == "integrations.fleasion.enabled" ||
+         key == "integrations.fleasion.proxy_mode" ||
+         key == "integrations.fleasion.proxy_port" ||
+         key == "integrations.fleasion.ca_certificate" ||
+         key == "integrations.fleasion.clear_cache_on_launch";
 }
 
 // "auto, on, or off" from "auto on off". Used for the two enum kinds so the
@@ -894,9 +888,6 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
   if (!ApplyFields(kIntegrationBooleanFields, yaml, environment, error)) {
     return false;
   }
-  if (!ApplyFields(kFleasionPassthroughFields, yaml, environment, error)) {
-    return false;
-  }
   if (!ApplyFields(kDiscordAppFields, yaml, environment, error)) {
     return false;
   }
@@ -1163,10 +1154,6 @@ RuntimeConfigLoadResult Resolve(const Environment& environment, ValueMap yaml,
     result.error = "GameMode policy is invalid";
   } else if (!result.config.performance().physics_worker_mode_valid) {
     result.error = "physics worker policy is invalid";
-  } else if (!result.config.fleasion_valid()) {
-    result.error = "Fleasion configuration is invalid: use proxy_mode env or hosts, "
-                   "a port from 1 to 65535, an absolute CA certificate path, and "
-                   "no conflicting system/fixed proxy";
   } else if (!result.config.ca_bundle_valid()) {
     result.error = "CA bundle path is invalid";
   } else if (!result.config.discord_rpc_valid()) {
@@ -1202,10 +1189,6 @@ bool ExportRuntimeConfigEnvironment(const RuntimeConfig& config,
                                     std::string* error) {
   if (!RuntimeConfig::IsValidPresentMode(config.present_mode())) {
     if (error != nullptr) *error = "cannot export an invalid present mode";
-    return false;
-  }
-  if (!config.fleasion_valid()) {
-    if (error != nullptr) *error = "cannot export invalid Fleasion configuration";
     return false;
   }
   if (!config.device_profile_valid()) {
@@ -1424,23 +1407,6 @@ bool ExportRuntimeConfigEnvironment(const RuntimeConfig& config,
     return false;
   }
   if (config.mangohud() && !SetEnvironmentValue("MANGOHUD", "1", error)) {
-    return false;
-  }
-  if (!SetEnvironmentValue("MOCKTAIL_FLEASION_ENABLED",
-                           config.fleasion_enabled() ? "1" : "0", error) ||
-      !SetEnvironmentValue("MOCKTAIL_FLEASION_PROXY_MODE",
-                           config.fleasion_proxy_mode(), error) ||
-      !SetEnvironmentValue("MOCKTAIL_FLEASION_PROXY_PORT",
-                           std::to_string(config.fleasion_proxy_port()), error) ||
-      !SetEnvironmentValue("MOCKTAIL_FLEASION_CLEAR_CACHE_ON_LAUNCH",
-                           config.fleasion_clear_cache_on_launch() ? "1" : "0",
-                           error))
-    return false;
-  if (config.fleasion_ca_certificate()) {
-    if (!SetEnvironmentValue("MOCKTAIL_FLEASION_CA_CERTIFICATE",
-                             config.fleasion_ca_certificate()->string(), error))
-      return false;
-  } else if (!UnsetEnvironmentValue("MOCKTAIL_FLEASION_CA_CERTIFICATE", error)) {
     return false;
   }
   if (config.ca_bundle().has_value()) {

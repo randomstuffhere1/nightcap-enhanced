@@ -30,7 +30,7 @@ std::string ParseIpInfoPlace(const nlohmann::json& document);
 // answering here keeps the session off any third party.
 std::string BuildRobloxServerUrl(std::string_view server_id);
 std::optional<std::string> ParseRobloxRegion(const nlohmann::json& document);
-
+bool StatsHaveSomethingToShow(bool fps_on, bool ping_on, std::optional<int> ping_ms);
 enum class PingRating { kGood, kFair, kPoor };
 PingRating RatePing(int ping_ms);
 
