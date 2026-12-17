@@ -10,7 +10,9 @@ Release notes on GitHub are taken from the matching section here.
 - **One build for everyone:** updates install the newest Roblox. A failed test launch is logged, not undone.
 - **No waiting on updates at start:** Home shows a newer Roblox or Nightcap with an Update button. Updates
   install at startup only once the installed build can no longer join.
-- **Overlay is back:** server notice, ping and FPS show again. Ping is blank when unmeasured.
+- **Overlay is back:** server notice, ping and FPS show again. Ping is blank when unmeasured. Server
+  locations come from a community list of Roblox servers, and a server nobody has placed no longer
+  shows as San Mateo.
 - **Fleasion and skies are gone:** Fleasion support, the Sky settings and the sky library are removed.
 
 ### Install
@@ -39,16 +41,20 @@ Release notes on GitHub are taken from the matching section here.
 
 ### Audio
 
-- **Voice chat without patching Roblox:** the mic uses Nightcap's own Android recorder, and game sound plays
-  through OpenSL ES with 50 ms kept queued so it doesn't crackle. The mic picked in Roblox's menu is saved.
+- The mic picked in Roblox's menu is saved to your settings.
+- The mic no longer sounds garbled in voice chat, including through filter sources such as DeepFilter.
 - Game sound stays at 48 kHz on outputs that prefer 44.1 kHz, instead of being resampled twice.
+- A chosen output or mic that is unplugged or renamed no longer stops Nightcap from starting; it uses the
+  default device instead.
+- Flatpak: SDL 3.4.22, so game sound or voice no longer cuts out after the default output changes.
 - Overlapping sounds no longer arrive late or go missing when many play at once: buffers handed back
   to the mixer now pace out with playback instead of returning in bursts.
 
 ### Graphics
 
 - **lsfg-vk:** enabling its frame generation no longer leaves Roblox with no window.
-- **Fewer texture stutters:** streamed textures no longer stall frames on the CPU decode.
+- **Fewer texture stutters:** streamed textures no longer stall frames on the CPU decode, and
+  texture bursts no longer stall frames making or freeing upload memory.
 
 ## [0.6.1] - 2026-12-08
 

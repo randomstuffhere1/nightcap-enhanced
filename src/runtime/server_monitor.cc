@@ -11,8 +11,11 @@
 
 #include "compat/bionic_socket_runtime.h"
 #include "mocktail/platform/android_log_observer.h"
+#include "runtime/environment.h"
 #include "runtime/https_json.h"
+#include "runtime/runtime_paths.h"
 #include "runtime/server_info.h"
+#include "runtime/server_locations.h"
 #include "window/window.h"
 
 namespace mocktail::runtime {
@@ -120,23 +123,38 @@ void ObserveDatagram(bool outgoing, const sockaddr* peer, socklen_t peer_length,
   if (!outgoing) Packet(false, MonotonicMicros());
 }
 
-std::string LookupPlace(const std::string& address, const std::atomic<bool>* cancel) {
+nightcap::servers::ServerLocationList& ServerLocations() {
+  static auto* list = new nightcap::servers::ServerLocationList(
+      RuntimePaths::FromEnvironment(ProcessEnvironment()).cache_root() /
+          "server-locations.json",
+      [](const std::string& url, const std::atomic<bool>* cancel) {
+        return GetHttpsBytes(url, nightcap::servers::kMaximumListBytes, cancel);
+      },
+      [] { return static_cast<std::int64_t>(::time(nullptr)); });
+  return *list;
+}
+
+PlaceLookup LookupPlace(const std::string& address, const std::atomic<bool>* cancel) {
+  std::string listed = ServerLocations().Find(address, cancel);
+  if (!listed.empty()) return {std::move(listed), "community list"};
   const std::optional<nlohmann::json> reply =
       GetHttpsJson("https://ipinfo.io/" + address + "/json", cancel);
-  return reply.has_value() ? ParseIpInfoPlace(*reply) : std::string();
+  std::string place =
+      reply.has_value() ? ParseIpInfoPlace(*reply) : std::string();
+  return place.empty() ? PlaceLookup{} : PlaceLookup{std::move(place), "ipinfo.io"};
 }
 
 // Roblox's own answer for a server: the data center's region code, such as
 // "IAD". It is the only source that knows Roblox's data centers, and asking
 // here keeps the session off any third party.
-std::string LookupRobloxRegion(const std::string& server_id,
+PlaceLookup LookupRobloxRegion(const std::string& server_id,
                                const std::atomic<bool>* cancel) {
   const std::optional<nlohmann::json> reply =
       GetHttpsJson(BuildRobloxServerUrl(server_id), cancel);
   if (reply.has_value()) {
     const std::optional<std::string> region = ParseRobloxRegion(*reply);
     if (region.has_value()) {
-      return *region;
+      return {*region, "Roblox"};
     }
   }
   return {};
@@ -274,37 +292,38 @@ void ServerMonitor::Tick(std::int64_t now) {
   }
   if (lookup_.valid() &&
       lookup_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-    const std::string found = lookup_.get();
+    const PlaceLookup found = lookup_.get();
     if (!cancel_lookup_.load(std::memory_order_relaxed)) {
       if (lookup_is_roblox_) {
         // A server id that changed while this lookup ran belongs to another
         // join; leave the new one to ask again.
         if (lookup_key_ == server_id_) {
           roblox_done_ = true;
-          if (!found.empty()) {
-            next.location = found;
+          if (!found.place.empty()) {
+            next.location = found.place;
             next.source = "Roblox";
           }
         }
-        if (!found.empty()) roblox_places_.emplace(lookup_key_, found);
+        if (!found.place.empty()) roblox_places_.emplace(lookup_key_, found.place);
         std::fprintf(stderr,
                      "  [server-info] server=%s provider=Roblox location=%s\n",
                      lookup_key_.c_str(),
-                     found.empty() ? "unknown" : found.c_str());
+                     found.place.empty() ? "unknown" : found.place.c_str());
       } else {
         // The same applies to an address a new join replaced mid-lookup.
         if (lookup_key_ == next.address) {
           address_done_ = true;
-          if (!found.empty()) {
-            next.location = found;
-            next.source = "ipinfo.io";
+          if (!found.place.empty()) {
+            next.location = found.place;
+            next.source = found.source;
           }
         }
-        if (!found.empty()) places_.emplace(lookup_key_, found);
+        if (!found.place.empty()) places_.emplace(lookup_key_, found);
         std::fprintf(stderr,
-                     "  [server-info] server=%s provider=ipinfo.io location=%s\n",
+                     "  [server-info] server=%s provider=%s location=%s\n",
                      lookup_key_.c_str(),
-                     found.empty() ? "unknown" : found.c_str());
+                     found.source.empty() ? "unknown" : found.source.c_str(),
+                     found.place.empty() ? "unknown" : found.place.c_str());
       }
     }
   }
@@ -331,8 +350,8 @@ void ServerMonitor::Tick(std::int64_t now) {
       address_done_ = true;
       const auto cached = places_.find(next.address);
       if (cached != places_.end()) {
-        next.location = cached->second;
-        next.source = "ipinfo.io";
+        next.location = cached->second.place;
+        next.source = cached->second.source;
       } else {
         lookup_key_ = next.address;
         lookup_is_roblox_ = false;

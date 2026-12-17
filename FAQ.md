@@ -67,10 +67,13 @@ that.
 When the server location popup is on, Nightcap asks Roblox which data center
 the session landed in whenever the host knows which server it joined, and the
 popup then names the data center's own code, such as `IAD`. When that is not
-known, the game server's address goes to ipinfo.io once per new server, and
-the popup names the city, its region and the country. Only the server's
-address is sent, never yours. With the popup off, nothing is looked up, even
-with the frame rate or ping shown.
+known, Nightcap downloads the community
+[list of Roblox servers](https://github.com/Maneetbal/roblox-server-locations)
+at most once a week and finds the server in it, so no address is sent. For a
+server not on the list, the game server's address goes to ipinfo.io once per
+new server, and the popup names the city, its region and the country. Only
+the server's address is sent, never yours. With the popup off, nothing is
+looked up, even with the frame rate or ping shown.
 
 While the ping is shown, Nightcap times a small STUN request once a second to
 Roblox's STUN server next to your game server, where the datacentre has one.

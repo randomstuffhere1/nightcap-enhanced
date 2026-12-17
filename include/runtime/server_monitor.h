@@ -30,25 +30,34 @@ struct ServerSnapshot {
   // Such as "Frankfurt, Hesse, DE" or "IAD"; empty until looked up, or if
   // unknown.
   std::string location;
-  // Where `location` came from: "Roblox" for its own data center, "ipinfo.io"
-  // for the address lookup.
+  // Where `location` came from: "Roblox" for its own data center, "community
+  // list" for the downloaded server list, or "ipinfo.io" for the address
+  // lookup.
   std::string source;
 };
 
-// The server's location is looked up at ipinfo.io, and the ping measured with
+// An address lookup's answer, with where the address was matched so the
+// overlay and session log name it honestly.
+struct PlaceLookup {
+  std::string place;
+  std::string source;
+};
+
+// The server's location is looked up in the community server list, else at
+// ipinfo.io, and the ping measured with
 // STUN requests to Roblox, only while someone wants each.
 class ServerMonitor final {
  public:
   enum class Wanter : unsigned { kOverlay = 1, kPlugins = 2 };
   using Listener = std::function<void(const ServerSnapshot&)>;
   struct Options {
-    std::function<std::string(const std::string& address,
+    std::function<PlaceLookup(const std::string& address,
                               const std::atomic<bool>* cancel)>
         look_up;
     // Roblox's own answer for a server id. Asked before `look_up` when the
     // host knows the id, so a server Roblox can place is never sent to a
     // third party.
-    std::function<std::string(const std::string& server_id,
+    std::function<PlaceLookup(const std::string& server_id,
                               const std::atomic<bool>* cancel)>
         look_up_region;
     std::function<std::uint64_t()> frames;
@@ -108,8 +117,8 @@ class ServerMonitor final {
   bool roblox_done_ = false;
   bool address_done_ = false;
   std::map<std::string, std::string> roblox_places_;
-  std::map<std::string, std::string> places_;
-  std::future<std::string> lookup_;
+  std::map<std::string, PlaceLookup> places_;
+  std::future<PlaceLookup> lookup_;
   std::string lookup_key_;
   bool lookup_is_roblox_ = false;
   std::uint64_t frames_before_ = 0;

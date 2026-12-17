@@ -6,6 +6,7 @@
 /build-merge-check/
 /build-verify/
 /build-flatpak/
+/build-vr/
 /build-anylinux*/
 /.flatpak-builder/
 /cmake-build-*/

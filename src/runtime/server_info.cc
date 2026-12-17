@@ -74,6 +74,11 @@ std::string ParseIpInfoPlace(const nlohmann::json& document) {
   if (bogon != document.end() && bogon->is_boolean() && bogon->get<bool>()) {
     return {};
   }
+  const std::string city = text("city");
+  // Roblox's head office, given for blocks ipinfo cannot place.
+  if (city == "San Mateo" && text("org").rfind("AS22697 ", 0) == 0) {
+    return {};
+  }
   // What the player recognises, in the order it narrows down: the city first,
   // then its region, then the country. A bare country code on its own says
   // almost nothing about where a server is, and two German cities share one.
@@ -90,8 +95,7 @@ std::string ParseIpInfoPlace(const nlohmann::json& document) {
   };
   std::string place;
   for (const std::string& part :
-       {first_of({"city"}), first_of({"region"}),
-        first_of({"country_name", "country"})}) {
+       {city, first_of({"region"}), first_of({"country_name", "country"})}) {
     if (part.empty()) {
       continue;
     }

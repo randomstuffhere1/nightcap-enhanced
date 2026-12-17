@@ -22,10 +22,12 @@ struct Fakes {
   ServerMonitor::Options Options() {
     ServerMonitor::Options options;
     options.hook = false;
-    options.look_up = [this](const std::string& address, const std::atomic<bool>*) {
+    options.look_up = [this](const std::string& address,
+                             const std::atomic<bool>*) -> PlaceLookup {
       ++lookups;
-      return address == "128.116.1.2" ? std::string("Frankfurt, Hesse, DE")
-                                       : std::string();
+      return address == "128.116.1.2"
+                 ? PlaceLookup{"Frankfurt, Hesse, DE", "ipinfo.io"}
+                 : PlaceLookup{};
     };
     options.frames = [this] { return frames.load(); };
     return options;
@@ -62,6 +64,7 @@ TEST(ServerMonitorTest, LooksUpTheLocationOnlyWhileSomeoneWantsIt) {
 
   monitor.WantLocation(ServerMonitor::Wanter::kPlugins, true);
   EXPECT_EQ(LocationAfterTicks(&monitor, &now), "Frankfurt, Hesse, DE");
+  EXPECT_EQ(monitor.Snapshot().source, "ipinfo.io");
   EXPECT_EQ(fakes.lookups.load(), 1);
 
   // The same server again: from the cache, with a new join number.
@@ -110,9 +113,11 @@ TEST(ServerMonitorTest, AsksRobloxForTheRegionBeforeTheAddressLookup) {
   ServerMonitor::Options options = fakes.Options();
   std::atomic<int> region_lookups{0};
   options.look_up_region = [&](const std::string& server_id,
-                               const std::atomic<bool>*) {
+                               const std::atomic<bool>*) -> PlaceLookup {
     ++region_lookups;
-    return server_id == "8281393821" ? std::string("IAD") : std::string();
+    return server_id == "8281393821"
+               ? PlaceLookup{"IAD", "Roblox"}
+               : PlaceLookup{};
   };
   ServerMonitor monitor(options);
   std::int64_t now = 10 * kSecond;
