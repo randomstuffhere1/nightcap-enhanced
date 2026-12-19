@@ -118,7 +118,7 @@ jobs:
           bash tests/shared_data_schema_test.sh .
 
   native-build:
-    name: Native build (${{ matrix.arch }})
+    name: Native build (${{ matrix.arch }}, VR ${{ matrix.vr }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     permissions:
@@ -132,8 +132,14 @@ jobs:
         include:
           - arch: x86_64
             runner: ubuntu-26.04
+            vr: 'ON'
           - arch: aarch64
             runner: ubuntu-26.04-arm
+            vr: 'ON'
+          # Keep the non-VR configuration compiling and passing on its own.
+          - arch: x86_64
+            runner: ubuntu-26.04
+            vr: 'OFF'
     env:
       # CMake picks both up on its own (ccache becomes the compiler launcher,
       # mold wins over lld), so the workflows only have to install them.
@@ -208,6 +214,7 @@ jobs:
           ccache --zero-stats
           cmake -S . -B build-ci -G Ninja \
             -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
+            -DMOCKTAIL_ENABLE_VR=${{ matrix.vr }} \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache \
             -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           cmake --build build-ci --parallel 4

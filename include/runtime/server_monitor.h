@@ -43,16 +43,23 @@ struct PlaceLookup {
   std::string source;
 };
 
-// The server's location is looked up in the community server list, else at
-// ipinfo.io, and the ping measured with
+struct ServerPlace {
+  std::string name;  // Empty if unknown.
+  std::string source = "none";
+  // Network byte order: a same-city block whose STUN server times the ping
+  // when the server's own block has none; 0 if not needed or unknown.
+  std::uint32_t stun_block = 0;
+};
+
+// The server's location is looked up in Nightcap's server list, the community
+// server list, else at ipinfo.io, and the ping measured with
 // STUN requests to Roblox, only while someone wants each.
 class ServerMonitor final {
  public:
   enum class Wanter : unsigned { kOverlay = 1, kPlugins = 2 };
   using Listener = std::function<void(const ServerSnapshot&)>;
   struct Options {
-    std::function<PlaceLookup(const std::string& address,
-                              const std::atomic<bool>* cancel)>
+    std::function<ServerPlace(const std::string& address, const std::atomic<bool>* cancel)>
         look_up;
     // Roblox's own answer for a server id. Asked before `look_up` when the
     // host knows the id, so a server Roblox can place is never sent to a
@@ -85,7 +92,8 @@ class ServerMonitor final {
   // once when the game is left.
   void SetListener(Listener listener);
 
-  void NoteJoin(const std::string& address, std::uint16_t port);
+  void NoteJoin(const std::string& address, std::uint16_t port,
+                std::uint32_t datacenter = 0);
   // The server id the host joined to, when it knows it. Roblox's own data
   // center lookup is keyed by this and asked before the address lookup.
   void ObserveJoinedServer(const std::string& game_instance_id);
@@ -117,10 +125,10 @@ class ServerMonitor final {
   bool roblox_done_ = false;
   bool address_done_ = false;
   std::map<std::string, std::string> roblox_places_;
-  std::map<std::string, PlaceLookup> places_;
-  std::future<PlaceLookup> lookup_;
+  std::map<std::string, ServerPlace> places_;
+  std::future<PlaceLookup> roblox_lookup_;
+  std::future<ServerPlace> lookup_;
   std::string lookup_key_;
-  bool lookup_is_roblox_ = false;
   std::uint64_t frames_before_ = 0;
   std::int64_t frames_at_ = 0;
   std::int64_t logged_at_ = 0;
@@ -129,6 +137,7 @@ class ServerMonitor final {
   // Network byte order; the joined server, and the STUN server that answered.
   std::uint32_t server_address_ = 0;
   std::uint32_t responder_ = 0;
+  std::uint32_t stun_block_ = 0;  // From the lookup; see ServerPlace.
   std::int64_t joined_at_ = 0;
   std::int64_t searched_at_ = 0;
   int searches_ = 0;

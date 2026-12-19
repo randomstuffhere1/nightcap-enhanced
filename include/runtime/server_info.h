@@ -20,6 +20,9 @@ struct GameServerEndpoint {
 };
 
 std::optional<GameServerEndpoint> ParseGameServerLog(std::string_view message);
+// The DatacenterId on Roblox's "Transport selection" line, logged just
+// before its join line.
+std::optional<std::uint32_t> ParseDatacenterIdLog(std::string_view message);
 
 // The place an address provider gives for the server's address: the city, its
 // region and the country, in that order, skipping whatever is missing.

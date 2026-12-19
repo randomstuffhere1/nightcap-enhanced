@@ -9,7 +9,7 @@
 
 cmake_minimum_required(VERSION 3.20)
 project(Mocktail
-  VERSION 0.6.1
+  VERSION 0.7.0
   DESCRIPTION "Android Roblox compatibility runtime for Linux"
   LANGUAGES CXX
 )
@@ -198,6 +198,8 @@ set(VULKAN_HEADERS_ENABLE_TESTS OFF CACHE BOOL
 set(VULKAN_HEADERS_ENABLE_INSTALL OFF CACHE BOOL
   "Install vendored Vulkan-Headers" FORCE)
 add_subdirectory(third_party/Vulkan-Headers EXCLUDE_FROM_ALL)
+
+include(${CMAKE_SOURCE_DIR}/cmake/MocktailVR.cmake)
 
 include(CTest)
 if(BUILD_TESTING)
@@ -446,6 +448,7 @@ add_library(mocktail_runtime STATIC
   src/runtime/roblox_cookie_jar.cc
   src/runtime/roblox_message_bus_request_bridge.cc
   src/runtime/roblox_call_protocol_bridge.cc
+  src/runtime/roblox_haptic_protocol_bridge.cc
   src/runtime/payload_update_preflight.cc
   src/runtime/process_launch_policy.cc
   src/runtime/process_diagnostics.cc
@@ -637,6 +640,7 @@ target_link_libraries(mocktail_settings_model PUBLIC
   Mocktail::Update
   Nightcap::PluginCore
   mocktail_services
+  nightcap_vr_manifests
   PRIVATE PkgConfig::GIO
 )
 mocktail_apply_compile_options(mocktail_settings_model)
@@ -963,6 +967,7 @@ target_compile_definitions(mocktail PRIVATE
   "MOCKTAIL_DEFAULT_COMPATIBILITY_MANIFEST=\"${MOCKTAIL_DEFAULT_COMPATIBILITY_MANIFEST}\""
 )
 target_link_libraries(mocktail PRIVATE
+  Mocktail::VR
   mocktail_legacy_runtime
   Mocktail::SettingsModel
   Nightcap::PluginCore
@@ -1078,6 +1083,24 @@ install(FILES third_party/quickjs-ng/LICENSE
   DESTINATION "${MOCKTAIL_INSTALL_DATA_DIR}/licenses"
   RENAME quickjs-ng.txt
 )
+if(MOCKTAIL_ENABLE_VR)
+  # The VR renderer embeds SMAA's MIT-licensed lookup textures.
+  install(FILES third_party/smaa/LICENSE.txt
+    DESTINATION "${MOCKTAIL_INSTALL_DATA_DIR}/licenses"
+    RENAME smaa.txt
+  )
+  if(NOT MOCKTAIL_USE_SYSTEM_OPENXR)
+    # The OpenXR loader and its bundled jsoncpp are linked statically.
+    install(FILES third_party/OpenXR-SDK/LICENSE
+      DESTINATION "${MOCKTAIL_INSTALL_DATA_DIR}/licenses"
+      RENAME openxr-sdk.txt
+    )
+    install(FILES third_party/OpenXR-SDK/src/external/jsoncpp/LICENSE
+      DESTINATION "${MOCKTAIL_INSTALL_DATA_DIR}/licenses"
+      RENAME jsoncpp.txt
+    )
+  endif()
+endif()
 # The installed desktop entry names the binary by its install path, so it
 # launches from sessions whose PATH lacks the install prefix. Uses the prefix
 # given at install time, not the configure-time one.
