@@ -20,6 +20,8 @@ enum class CommandMode {
   // mode rather than a flag on kRun so nothing is downloaded, verified or
   // launched on the way to showing a window.
   kSettings,
+  // Ask the running game to show the server location again, then exit.
+  kShowLocation,
 };
 
 enum class WindowMode {

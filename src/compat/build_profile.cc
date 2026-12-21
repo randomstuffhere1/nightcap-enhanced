@@ -318,7 +318,6 @@ ProfileLookupResult FindBuildProfile(const std::string& manifest_path,
         fullscreen_setter_rva,
         fmod_output_device_bridge,
         graphics_fixups,
-        std::nullopt,
         reason->get_ref<const std::string&>(),
     };
   }

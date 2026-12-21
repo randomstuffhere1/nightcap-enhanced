@@ -5,6 +5,39 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+### Input
+
+- The cursor is centered again when a game locks it on niri, even when frames are slow to render.
+
+## [0.7.1] - 2026-12-20
+
+### Overlays
+
+- **Show Server Location** in Nightcap's taskbar and app menu, or `mocktail --show-location`, shows the
+  location popup again during a game.
+
+### Performance
+
+- Roblox now gets its desktop tuning instead of the phone one: stepped frame-time targets, desktop texture,
+  physics and mesh-detail values. The old preset, mostly flags Roblox ignores, is gone.
+- Numeric address lookups no longer turn into reverse DNS queries that could stall networking.
+- Vulkan calls no longer lose their cached dispatch every time a command buffer is freed.
+- Session logging and allocator stats no longer block game threads. Frame samples are logged every 5 s.
+
+### Fixes
+
+- Calls on a destroyed audio player are rejected instead of reading freed memory.
+- Empty Java string regions are terminated the way Android does it.
+- The log warns when the JNI handle table passes 50, 75 and 90 percent.
+- The launcher draws with GTK's GL renderer, so it no longer crashes on some Intel and labwc setups.
+  Setting `GSK_RENDERER` still picks another one.
+
+### Security
+
+- Other programs can no longer read or change the game while it runs.
+- Outside code can no longer be loaded into the game.
+- The game closes if its Roblox files have been modified.
+
 ## [0.7.0] - 2026-12-18
 
 ### VR
@@ -1042,7 +1075,8 @@ First Nightcap release, forked from komaruworld/mocktail.
 - The FMOD output-device bridge is optional, so the updater no longer fails without it.
 - The AppImage build no longer fails on stale checksums for the slimmed Arch packages.
 
-[Unreleased]: https://github.com/CoderDayton/nightcap/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/CoderDayton/nightcap/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/CoderDayton/nightcap/releases/tag/v0.7.1
 [0.7.0]: https://github.com/CoderDayton/nightcap/releases/tag/v0.7.0
 [0.6.1]: https://github.com/CoderDayton/nightcap/releases/tag/v0.6.1
 [0.6.0]: https://github.com/CoderDayton/nightcap/releases/tag/v0.6.0

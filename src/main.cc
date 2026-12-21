@@ -2,6 +2,9 @@
 #include <fcntl.h>
 #include <sys/types.h>
 #include <signal.h>
+#include <sys/prctl.h>
+#include <sys/resource.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -58,6 +61,7 @@
 #include "runtime/memory_limit.h"
 #include "runtime/owned_pthread.h"
 #include "runtime/payload_update_preflight.h"
+#include "update/roblox_library_origin.h"
 #include "update/roblox_update_offer.h"
 #include "runtime/performance_policy.h"
 #include "runtime/platform_cache_migration.h"
@@ -76,6 +80,7 @@
 #include "runtime/runtime_paths.h"
 #include "runtime/session_log.h"
 #include "runtime/running_instance.h"
+#include "runtime/server_info_overlay.h"
 #include "runtime/settings_launcher.h"
 #include "runtime/roblox_cache.h"
 #include "runtime/android_device_id.h"
@@ -340,6 +345,46 @@ void RequestAccountSwitchRestart(void* vm, bool signed_in) {
   kill(getpid(), SIGTERM);
 }
 
+[[noreturn]] void CloseGameFor(const std::string& problem) {
+  std::cerr << "[FATAL] Closing: " << problem << '\n' << std::flush;
+  kill(getpid(), SIGTERM);
+  std::this_thread::sleep_for(std::chrono::seconds(10));
+  std::_Exit(EXIT_FAILURE);
+}
+
+void LowerThisThreadsPriority() {
+  (void)setpriority(PRIO_PROCESS, static_cast<id_t>(syscall(SYS_gettid)), 19);
+}
+
+// Runs beside startup and closes the game if the Roblox libraries are not
+// Roblox's signed ones, or change later.
+void StartRobloxLibraryOriginCheck(std::filesystem::path library) {
+  const bool started = mocktail::runtime::StartDetachedThread(
+      [library = std::move(library)] {
+    LowerThisThreadsPriority();
+    mocktail::update::RobloxLibraryWatch watch;
+    std::string watch_error;
+    const bool watching = watch.Arm(library, &watch_error);
+    if (!watching) {
+      std::cerr << "  [runtime] Roblox library changes are not watched: "
+                << watch_error << '\n';
+    }
+    std::string problem = mocktail::update::CheckRobloxLibraryOrigin(
+        library, mocktail::update::BuiltInRobloxSigningCertificates());
+    if (problem.empty()) {
+      std::cout << "  [runtime] Roblox libraries match Roblox's signed APK\n"
+                << std::flush;
+      if (!watching) return;
+      problem = watch.WaitForChange();
+    }
+    CloseGameFor(problem);
+  });
+  if (!started) {
+    std::cerr << "[FATAL] cannot start the Roblox library check\n";
+    std::_Exit(EXIT_FAILURE);
+  }
+}
+
 // A link the launcher started this run with. The argv copy is zeroed after
 // parsing, so restarts before the join add it back from here.
 std::string g_launcher_link;
@@ -357,7 +402,7 @@ void ForgetLauncherLink() {
 
 void RestartNightcap(bool after_ota_patches) {
   std::optional<mocktail::runtime::LaunchCommand> command =
-      mocktail::runtime::ReadLaunchCommand(getpid());
+      mocktail::runtime::OwnLaunchCommand();
   if (!command.has_value() || command->environment.empty()) {
     std::cerr << "  [runtime] cannot read this launch, so no restart\n";
     return;
@@ -733,7 +778,7 @@ NightcapGate RequireNightcapThatCanJoin(
   // this session's own setenv choices do not carry over.
   const auto appimage = environment.Get("APPIMAGE");
   const std::optional<mocktail::runtime::LaunchCommand> launch =
-      mocktail::runtime::ReadLaunchCommand(getpid());
+      mocktail::runtime::OwnLaunchCommand();
   if (status.kind == "appimage" && appimage && !appimage->empty() && launch &&
       !launch->environment.empty()) {
     std::cerr << "  [update] starting Nightcap " << status.latest << '\n';
@@ -844,6 +889,20 @@ void RunLauncher(const mocktail::runtime::CommandLineOptions& options, int argc,
 }  // namespace
 
 static int RealMain(int argc, char* argv[]) {
+  if (std::optional<std::vector<std::string>> clean =
+          mocktail::runtime::EnvironmentWithoutLoaderInjection(environ)) {
+    std::vector<char*> variables;
+    for (std::string& variable : *clean) {
+      variables.push_back(variable.data());
+    }
+    variables.push_back(nullptr);
+    std::cerr << "  [runtime] restarting without LD_PRELOAD and LD_AUDIT\n";
+    // The system call itself: a preloaded library can wrap execve().
+    syscall(SYS_execve, "/proc/self/exe", argv, variables.data());
+    std::cerr << "[FATAL] cannot restart without LD_PRELOAD: "
+              << std::strerror(errno) << '\n';
+    return EXIT_FAILURE;
+  }
   // Before anything else, so the startup timeline starts at the process rather
   // than at the first phase that happens to report itself.
   mocktail::runtime::InitStartupTrace();
@@ -891,6 +950,15 @@ static int RealMain(int argc, char* argv[]) {
     std::cerr << settings_error << '\n';
     // Started from the app menu there is no terminal to read that on.
     mocktail::runtime::ShowFailureDialog(settings_environment, settings_error);
+    return EXIT_FAILURE;
+  }
+  if (command_line.options.mode ==
+      mocktail::runtime::CommandMode::kShowLocation) {
+    const mocktail::Status shown =
+        mocktail::runtime::ExternalLaunchBroker::ShowLocationInOwner({});
+    if (shown.ok()) return EXIT_SUCCESS;
+    std::cerr << "Cannot show the server location: " << shown.message()
+              << '\n';
     return EXIT_FAILURE;
   }
   // A --launch-request-json document is not a link a restart can pass back.
@@ -1337,6 +1405,17 @@ static int RealMain(int argc, char* argv[]) {
     case mocktail::runtime::GameModeSessionState::kStopped:
     case mocktail::runtime::GameModeSessionState::kStopFailed:
       break;
+  }
+  // After GameMode registers: gamemoded reads /proc/<pid>/exe, which a
+  // non-dumpable process hides from it.
+  if (command_line.options.mode == mocktail::runtime::CommandMode::kRun) {
+    mocktail::runtime::RememberOwnLaunchEnvironment();
+    if (prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) == 0) {
+      std::cout << "  [runtime] game memory closed to other processes\n";
+    } else {
+      std::cerr << "  [runtime] cannot close game memory to other processes: "
+                << std::strerror(errno) << '\n';
+    }
   }
   if (command_line.options.mode == mocktail::runtime::CommandMode::kRun) {
     failure_dialog = mocktail::runtime::FailureDialogMonitor::Start(
@@ -2115,6 +2194,8 @@ static int RealMain(int argc, char* argv[]) {
       !isolated_canary) {
     // Listen only after re-exec, preflight, and bridge setup, so an ACK cannot
     // precede a known startup failure. Isolated canaries expose no endpoint.
+    mocktail::runtime::SetShowLocationHandler(
+        &mocktail::runtime::ServerInfoOverlay::ShowLocationAgain);
     mocktail::Status broker_status =
         mocktail::runtime::ExternalLaunchBroker::StartOwnerAfterLockAcquired(
             broker_options, &external_launch_broker.broker(),
@@ -2157,6 +2238,11 @@ static int RealMain(int argc, char* argv[]) {
             overlay_baseline.written),
         &memory_limit_watchdog);
   }
+  if (command_line.options.mode == mocktail::runtime::CommandMode::kRun) {
+    std::error_code library_error;
+    StartRobloxLibraryOriginCheck(std::filesystem::absolute(
+        runtime_config.config.roblox_library_path(), library_error));
+  }
   int runtime_status =
       mocktail::legacy::Run(command_line.options, std::move(dependencies));
   ota_restart_watch.Stop();
@@ -2195,7 +2281,11 @@ static int RealMain(int argc, char* argv[]) {
       command_line.options.mode == mocktail::runtime::CommandMode::kRun) {
     failure_dialog.MarkSuccessful();
     support_bundle_guard.Disarm();
-    if (ota_restart_watch.restart_requested() || AccountSwitchRestartRequested()) {
+    const bool settings_restart =
+        instance_lock.has_value() &&
+        mocktail::runtime::TakeRestartRequest(instance_lock->path());
+    if (ota_restart_watch.restart_requested() ||
+        AccountSwitchRestartRequested() || settings_restart) {
       session_log = mocktail::runtime::SessionLog();
       RestartNightcap(ota_restart_watch.restart_requested());
     }

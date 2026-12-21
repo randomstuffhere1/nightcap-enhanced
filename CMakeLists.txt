@@ -9,7 +9,7 @@
 
 cmake_minimum_required(VERSION 3.20)
 project(Mocktail
-  VERSION 0.7.0
+  VERSION 0.7.1
   DESCRIPTION "Android Roblox compatibility runtime for Linux"
   LANGUAGES CXX
 )
@@ -324,6 +324,7 @@ add_library(mocktail_update STATIC
   src/update/payload_store.cc
   src/update/pinned_apk_provider.cc
   src/update/readiness_canary.cc
+  src/update/roblox_library_origin.cc
   src/update/roblox_update_offer.cc
   src/update/state_file.cc
   src/update/unsafe_latest_runner.cc
@@ -345,6 +346,32 @@ target_link_libraries(mocktail_update PUBLIC
   Threads::Threads
 )
 mocktail_apply_compile_options(mocktail_update)
+
+# Built in, not read at run time, where a file or variable could add a
+# certificate.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  "${PROJECT_SOURCE_DIR}/config/roblox_signing_certificates.json")
+file(READ "${PROJECT_SOURCE_DIR}/config/roblox_signing_certificates.json"
+  _nightcap_signing_json)
+string(JSON _nightcap_certificate_count LENGTH "${_nightcap_signing_json}"
+  trusted_sha256)
+if(_nightcap_certificate_count EQUAL 0)
+  message(FATAL_ERROR "roblox_signing_certificates.json trusts no certificate")
+endif()
+math(EXPR _nightcap_last_certificate "${_nightcap_certificate_count} - 1")
+set(_nightcap_certificates "")
+foreach(_nightcap_index RANGE ${_nightcap_last_certificate})
+  string(JSON _nightcap_certificate GET "${_nightcap_signing_json}"
+    trusted_sha256 ${_nightcap_index})
+  if(NOT _nightcap_certificate MATCHES "^[0-9a-f]+$")
+    message(FATAL_ERROR "bad certificate digest: ${_nightcap_certificate}")
+  endif()
+  list(APPEND _nightcap_certificates "${_nightcap_certificate}")
+endforeach()
+list(JOIN _nightcap_certificates "," _nightcap_certificates)
+set_property(SOURCE src/update/roblox_library_origin.cc APPEND PROPERTY
+  COMPILE_DEFINITIONS
+  "NIGHTCAP_ROBLOX_SIGNING_CERTIFICATES=\"${_nightcap_certificates}\"")
 
 set(MOCKTAIL_RELEASE_KEY
   "${PROJECT_SOURCE_DIR}/packaging/release/nightcap-release.pub" CACHE FILEPATH
@@ -474,7 +501,6 @@ add_library(mocktail_runtime STATIC
   src/runtime/session_log.cc
   src/runtime/single_instance_lock.cc
   src/runtime/launch_program.cc
-  src/runtime/startup_state_machine.cc
   src/runtime/startup_trace.cc
   src/runtime/supported_launch_policy.cc
   src/runtime/support_bundle.cc
@@ -791,6 +817,7 @@ add_library(mocktail_window STATIC
   src/window/window_creation_policy.cc
   src/window/window_fullscreen_request_gate.cc
   src/window/window_game_surface_bridge.cc
+  src/window/wayland_commit_wait.cc
   src/window/window_pointer_capture_owner.cc
   src/window/window_pointer_event_pump.cc
   src/window/window_resize_readiness_gate.cc
@@ -1114,8 +1141,8 @@ install(CODE "
   string(REPLACE \"Exec=env SDL_VIDEODRIVER=wayland,x11 mocktail %u\"
          \"Exec=env SDL_VIDEODRIVER=wayland,x11 \${MOCKTAIL_DESKTOP_BINDIR}/mocktail %u\"
          MOCKTAIL_DESKTOP_ENTRY \"\${MOCKTAIL_DESKTOP_ENTRY}\")
-  string(REPLACE \"Exec=mocktail --settings\"
-         \"Exec=\${MOCKTAIL_DESKTOP_BINDIR}/mocktail --settings\"
+  string(REPLACE \"Exec=mocktail --\"
+         \"Exec=\${MOCKTAIL_DESKTOP_BINDIR}/mocktail --\"
          MOCKTAIL_DESKTOP_ENTRY \"\${MOCKTAIL_DESKTOP_ENTRY}\")
   file(WRITE \"${CMAKE_BINARY_DIR}/io.github.CoderDayton.nightcap.desktop\"
        \"\${MOCKTAIL_DESKTOP_ENTRY}\")
