@@ -7,6 +7,7 @@
 #include <mutex>
 
 #include "net/curl_support.h"
+#include "runtime/curl_perform.h"
 #include "runtime/runtime_config.h"
 #include "runtime/system_proxy.h"
 
@@ -86,7 +87,7 @@ HttpResponse PerformRequest(const HttpRequest& request,
     curl_easy_setopt(handle.get(), CURLOPT_HTTPHEADER, headers.get());
   }
 
-  const CURLcode result = curl_easy_perform(handle.get());
+  const CURLcode result = runtime::PerformCurl(handle.get(), request.cancel);
   if (result == CURLE_OK) {
     curl_easy_getinfo(handle.get(), CURLINFO_RESPONSE_CODE,
                       &response.status_code);

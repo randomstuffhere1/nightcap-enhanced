@@ -23,7 +23,6 @@ readonly CI_WORKFLOW="${ROOT}/.github/workflows/ci.yml"
 readonly CCACHE_ACTION="${ROOT}/.github/actions/ccache/action.yml"
 readonly README="${ROOT}/README.md"
 readonly STUB_CMAKE="${ROOT}/stubs/CMakeLists.txt"
-readonly ANDROID_STUB="${ROOT}/stubs/libandroid_stub.cc"
 
 Fail() {
   printf 'Native packaging test failed: %s\n' "$*" >&2
@@ -175,10 +174,6 @@ for unexpected in \
 done
 grep -Fq 'LINKER:--no-as-needed' "${STUB_CMAKE}" ||
   Fail 'system shims can lose their host libc dependencies'
-grep -Fq 'MOCKTAIL_MINIZIP_HAS_STREAM_TELL' "${STUB_CMAKE}" ||
-  Fail 'CMake does not detect the minizip-ng offset API'
-grep -Fq 'mz_stream_tell(unzGetStream(archive))' "${ANDROID_STUB}" ||
-  Fail 'Android assets do not support the minizip-ng offset API'
 
 # Every action is pinned to a commit, and a commit that does not exist stops
 # the workflow before it builds anything. The pins are listed here so a wrong

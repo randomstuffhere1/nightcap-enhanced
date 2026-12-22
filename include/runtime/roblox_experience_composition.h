@@ -275,6 +275,8 @@ class RobloxExperienceComposition final {
   // Records a solved challenge that was just forwarded to Roblox, and closes
   // the surface when it was opened as a throwaway captcha window.
   Status HandleSolvedChallenge(uint64_t logical_generation);
+  // Closes the surface a guest signed in on once their identity is known.
+  void CloseSignedInWebSurface();
   void HandleWebSurfaceExit(uint64_t process_generation);
   bool CanHandleMainTextPasteLocked() const;
   Status QueueLaunchRequestLocked(
@@ -349,6 +351,8 @@ class RobloxExperienceComposition final {
   std::optional<std::chrono::steady_clock::time_point>
       solved_challenge_close_deadline_;
   uint64_t solved_challenge_logical_generation_ = 0;
+  // The surface that delivered a guest's sign-in cookie, or 0.
+  uint64_t sign_in_logical_generation_ = 0;
   SecureWebViewRobloxCookie web_view_cookie_;
   std::string web_view_cookie_initialization_error_;
   bool web_view_cookie_synchronized_ = false;

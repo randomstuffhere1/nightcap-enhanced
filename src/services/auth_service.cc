@@ -237,7 +237,8 @@ bool AuthService::RedactRejectedRoblosecurity(std::string_view cookie_header,
 }
 
 AuthSession AuthService::ResolveSession(std::string_view cookie_header,
-                                        bool allow_guest) {
+                                        bool allow_guest,
+                                        const std::atomic<bool>* cancel) {
   AuthSession session;
   const ExtractedCookie cookie = ExtractCookie(cookie_header);
   // An empty value is deliberately invalid, not absent: a file that claims a
@@ -265,6 +266,7 @@ AuthSession AuthService::ResolveSession(std::string_view cookie_header,
   // Never forward a raw security cookie to another origin through an
   // unexpected redirect.
   request.follow_redirects = false;
+  request.cancel = cancel;
   request.headers.push_back("Accept: application/json");
   request.headers.push_back("Cookie: .ROBLOSECURITY=" +
                             std::string(cookie.value));
