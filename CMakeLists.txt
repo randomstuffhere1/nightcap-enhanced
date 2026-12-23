@@ -9,7 +9,7 @@
 
 cmake_minimum_required(VERSION 3.20)
 project(Mocktail
-  VERSION 0.7.1
+  VERSION 0.7.2
   DESCRIPTION "Android Roblox compatibility runtime for Linux"
   LANGUAGES CXX
 )
@@ -433,6 +433,7 @@ add_library(mocktail_runtime STATIC
   src/runtime/place_cache.cc
   src/runtime/place_metadata.cc
   src/runtime/roblox_share_link.cc
+  src/runtime/server_status.cc
   src/runtime/roblox_universe.cc
   src/runtime/linuxulator_alsa.cc
   src/runtime/linuxulator_home.cc

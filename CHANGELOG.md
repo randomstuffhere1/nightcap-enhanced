@@ -5,6 +5,23 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-22
+
+### Roblox
+
+- Runs Roblox 2.750.2046 on x86_64 and ARM64, and new installs start on it. Older builds are no longer
+  listed.
+
+### Updates
+
+- With automatic Roblox updates on, the launcher now installs a newer Roblox when it opens, and after the game
+  closes, without waiting for Update. Each release is tried once, and the first install still waits for you.
+
+### Launcher
+
+- Rejoin now asks Roblox whether a public server is still running, and joins another one of the game if it is
+  gone. Check servers on Rejoin, in Settings, turns it off.
+
 ### VR
 
 - The left VR menu button no longer toggles Roblox's VR bar twice per press, which made it flicker on and off.
@@ -25,9 +42,16 @@ Release notes on GitHub are taken from the matching section here.
 ### Performance
 
 - With `vsync: off` or `present_mode: immediate`, frame pacing is more even. This uses more CPU than 0.7.0
-  and 0.7.1 did, but only while the window is drawing.
+  and 0.7.1 did, but only while the window is drawing. On AMD processors without the `performance` governor,
+  the engine's message pump waits with MWAITX instead of spinning a core flat out.
+  `MOCKTAIL_ENGINE_PUMP_REST=spin` brings the spin back.
 - Overlays that change often, such as plugin panels, take less time to draw.
 - The `[perf] present_sample` log line now has `worst_ms`, the longest frame since the previous line.
+- On the first launch after an install or driver update, the texture encoder compiles over twice as fast.
+  Until it is ready, textures decode on the graphics card instead of the CPU.
+- Compressing textures takes 10 to 40% less GPU time, measured on an RTX 4090.
+- Texture setup and loading hold up fewer frames. Up to 32 MiB of upload memory is now reserved at startup.
+- Changing the microphone in Roblox's menu reopens it once instead of twice.
 
 ## [0.7.1] - 2026-12-20
 
@@ -1095,7 +1119,8 @@ First Nightcap release, forked from komaruworld/mocktail.
 - The FMOD output-device bridge is optional, so the updater no longer fails without it.
 - The AppImage build no longer fails on stale checksums for the slimmed Arch packages.
 
-[Unreleased]: https://github.com/CoderDayton/nightcap/compare/v0.7.1...HEAD
+[Unreleased]: https://github.com/CoderDayton/nightcap/compare/v0.7.2...HEAD
+[0.7.2]: https://github.com/CoderDayton/nightcap/releases/tag/v0.7.2
 [0.7.1]: https://github.com/CoderDayton/nightcap/releases/tag/v0.7.1
 [0.7.0]: https://github.com/CoderDayton/nightcap/releases/tag/v0.7.0
 [0.6.1]: https://github.com/CoderDayton/nightcap/releases/tag/v0.6.1

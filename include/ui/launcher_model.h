@@ -22,6 +22,7 @@ inline constexpr char kQuickSettingsVariable[] = "NIGHTCAP_QUICK_SETTINGS";
 inline constexpr std::size_t kQuickSettingsMax = 4;
 // The Play bar's "Skip launcher" switch.
 inline constexpr std::string_view kOpenGameDirectlyKey = "launcher.open_game_directly";
+inline constexpr std::string_view kCheckServersKey = "launcher.check_servers";
 inline constexpr std::string_view kVrPlayButtonKey = "vr.play_button";
 
 inline constexpr std::string_view kHomeBackgroundKey = "launcher.home_background";
@@ -95,6 +96,7 @@ struct UpdateStripFacts {
   std::string roblox_newer;
   bool roblox_refused = false;
   bool roblox_updating = false;
+  bool roblox_automatic = false;
   std::string nightcap_version;
   // Set while a newer Nightcap is out and not yet installed.
   std::string nightcap_latest;
@@ -115,6 +117,15 @@ struct UpdateStrip {
 };
 
 UpdateStrip DescribeUpdateStrip(const UpdateStripFacts& facts);
+
+// Whether to install the newer Roblox now, without waiting for Update.
+// `tried` is the last release installed this way.
+bool InstallsRobloxNow(const UpdateStripFacts& facts, std::string_view tried);
+
+// On disk, so a release that will not install is not retried on every start.
+std::string ReadAutoInstallTried(const std::filesystem::path& marker);
+bool RememberAutoInstallTried(const std::filesystem::path& marker,
+                              std::string_view version);
 
 std::string DownloadSizeText(std::uint64_t bytes);
 std::string HomeStatusText(bool game_running, std::string_view roblox_version,

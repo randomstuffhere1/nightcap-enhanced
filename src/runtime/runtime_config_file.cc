@@ -291,10 +291,12 @@ constexpr std::array<Field, 5> kIntegrationBooleanFields{
           FieldKind::kBooleanDigits},
 };
 
-constexpr std::array<Field, 6> kLauncherFields{
+constexpr std::array<Field, 7> kLauncherFields{
     Field{"launcher.server_history", "NIGHTCAP_SERVER_HISTORY",
           FieldKind::kBoundedUnsigned, 0,
           static_cast<std::uint32_t>(nightcap::session::kServerHistoryMax)},
+    Field{"launcher.check_servers", "NIGHTCAP_CHECK_SERVERS",
+          FieldKind::kBooleanDigits},
     Field{"launcher.open_game_directly", "NIGHTCAP_OPEN_GAME_DIRECTLY",
           FieldKind::kBooleanDigits},
     Field{"launcher.quick_settings", "NIGHTCAP_QUICK_SETTINGS",
