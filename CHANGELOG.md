@@ -5,6 +5,47 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+### Fixed
+
+- The FPS and ping overlay stays on screen when your connection drops. A ping it can't measure reads
+  `-- ms`, and the real one comes back with the connection.
+
+## [0.7.3] - 2026-12-24
+
+### Performance
+
+- Roblox starts sooner: its flags are now downloaded only when Roblox has changed them.
+
+### Launcher
+
+- The launcher now stays open while you play. `launcher.after_play` (After Play in Settings) can minimize it
+  to the tray or close it instead, and `launcher.reopen_after_game` brings it back when the game closes.
+- It shows when Roblox is starting, and says so when the game crashes or doesn't start.
+- Clicking anywhere on a Jump back in card rejoins that server.
+- About has a button that opens the log folder.
+- Servers has a button that copies a link to a server, for friends to join it with. The tray menu can copy
+  the last server's.
+- The tray menu can close the launcher.
+- Server links and Discord's Join button open Nightcap's own page.
+- Join a game opens private server share links (`roblox.com/share?code=…&type=Server`).
+- The launcher and error windows no longer crash on systems where GTK's OpenGL fails
+  (`No provider of eglGetCurrentContext`). They now draw without the GPU. Setting `GSK_RENDERER` still
+  picks another renderer.
+
+### Overlay
+
+- The server location can show the country's flag instead of its code. Turn on Country flag in Settings, or
+  set `overlay.location_flag`.
+
+### Fixed
+
+- An arrow key held while opening chat or a text box no longer stays stuck down.
+- A crash in a Roblox web page no longer closes the game.
+- Closing the game no longer waits for every queued plugin request.
+- A power cut while Roblox updates no longer leaves damaged game files.
+- Leftovers of an interrupted Roblox download are removed on the next start.
+- An interrupted Roblox update no longer blocks later updates while the installed version is intact.
+
 ## [0.7.2] - 2026-12-22
 
 ### Roblox
@@ -1119,7 +1160,8 @@ First Nightcap release, forked from komaruworld/mocktail.
 - The FMOD output-device bridge is optional, so the updater no longer fails without it.
 - The AppImage build no longer fails on stale checksums for the slimmed Arch packages.
 
-[Unreleased]: https://github.com/CoderDayton/nightcap/compare/v0.7.2...HEAD
+[Unreleased]: https://github.com/CoderDayton/nightcap/compare/v0.7.3...HEAD
+[0.7.3]: https://github.com/CoderDayton/nightcap/releases/tag/v0.7.3
 [0.7.2]: https://github.com/CoderDayton/nightcap/releases/tag/v0.7.2
 [0.7.1]: https://github.com/CoderDayton/nightcap/releases/tag/v0.7.1
 [0.7.0]: https://github.com/CoderDayton/nightcap/releases/tag/v0.7.0

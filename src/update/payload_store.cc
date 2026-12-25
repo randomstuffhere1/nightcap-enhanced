@@ -28,6 +28,7 @@
 #include <utility>
 
 #include "compat/file_digest_record.h"
+#include "mocktail/scoped_file_descriptor.h"
 #include "update/candidate_approval.h"
 #include "update/compatibility_catalog.h"
 #include "update/launch_cache.h"
@@ -183,6 +184,15 @@ bool WriteAtomic(const std::filesystem::path& root,
     (void)fsync(root_descriptor);
     close(root_descriptor);
   }
+  return true;
+}
+
+// One flush covers every file, directory entry and rename of a payload, where
+// an fsync per file would cost a slow disk one wait for each asset.
+bool FlushFilesystem(int descriptor) {
+  if (syncfs(descriptor) == 0) return true;
+  if (errno != ENOSYS) return false;
+  sync();
   return true;
 }
 
@@ -752,12 +762,64 @@ bool RemoveRecovery(const std::filesystem::path& recovery, std::string* error,
   return false;
 }
 
-// Called only while StoreLock is held. This recovers a failed publication;
-// it does not make two manifest renames atomic against a process crash.
+// Finishes a publication that was cut short, once the installed payload proves
+// intact. Anything else stays pending. Called only while StoreLock is held.
+bool RecoverPublication(const std::filesystem::path& root,
+                        const ManifestWriteFault& fault, std::string* error) {
+  if (NoPendingRecovery(root, error)) return true;
+  const ManifestIdentity current = ReadManifest(root / "current.json", true);
+  PayloadStoreResult installed;
+  if (!current || current.payload_id.empty() ||
+      !PopulateInspectedResult(root, current, &installed) ||
+      !VerifyPreparedPayload(installed.payload_directory)) {
+    return false;
+  }
+  for (const char* name : {kPreviousRecovery, kAbsentRecovery}) {
+    const std::filesystem::path recovery = root / name;
+    std::error_code filesystem_error;
+    const auto status =
+        std::filesystem::symlink_status(recovery, filesystem_error);
+    if (status.type() == std::filesystem::file_type::not_found) continue;
+    if (!std::filesystem::is_regular_file(status)) return false;
+    const std::filesystem::path previous_path = root / "previous_good.json";
+    const ManifestIdentity previous = ReadManifest(previous_path, true);
+    // Without contents the read itself failed, which proves nothing.
+    if (!previous && previous.contents.empty()) return false;
+    // Both manifests naming one payload means current.json was never replaced,
+    // so the snapshot still holds the only reference to the older payload.
+    const bool names_current = previous.payload_id == current.payload_id;
+    if (names_current || !previous || previous.payload_id.empty()) {
+      const ManifestIdentity snapshot = ReadManifest(recovery);
+      if (!snapshot && snapshot.contents.empty()) return false;
+      std::string restore_error;
+      if (snapshot && !snapshot.payload_id.empty()) {
+        WriteAtomic(root, previous_path, snapshot.contents, &restore_error,
+                    fault);
+      } else if (names_current) {
+        // There was no older version to go back to.
+        std::filesystem::remove(previous_path, filesystem_error);
+        if (filesystem_error) {
+          restore_error = "cannot restore absence of previous_good: " +
+                          filesystem_error.message();
+        }
+      }
+      if (!restore_error.empty()) {
+        *error += "; " + restore_error;
+        return false;
+      }
+    }
+    if (!RemoveRecovery(recovery, error)) return false;
+  }
+  error->clear();
+  return true;
+}
+
+// Called only while StoreLock is held. A crash between the two manifest
+// renames leaves the snapshot for RecoverPublication.
 bool PublishActivation(const std::filesystem::path& root,
                        std::string_view payload_id, std::string_view contents,
                        const ManifestWriteFault& fault, std::string* error) {
-  if (!NoPendingRecovery(root, error)) return false;
+  if (!RecoverPublication(root, fault, error)) return false;
   const auto current = ReadManifest(root / "current.json", true);
   if (!current) {
     *error = current.error;
@@ -870,6 +932,13 @@ PayloadStoreResult PayloadStore::Stage(
       root_ / "payloads" /
       (".stage-" + result.payload_id + "-" + std::to_string(getpid()));
   RemovePayloadTree(staging, nullptr);
+  // Opened before the copy, so the flush reports its write errors too.
+  const ScopedFileDescriptor payloads(
+      open((root_ / "payloads").c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+  if (payloads.get() < 0) {
+    result.error = "cannot open payload store";
+    return result;
+  }
   if (!CopyTree(prepared_payload, staging, &result.error)) {
     RemovePayloadTree(staging, nullptr);
     return result;
@@ -883,6 +952,13 @@ PayloadStoreResult PayloadStore::Stage(
   std::filesystem::rename(staging, result.payload_directory, filesystem_error);
   if (filesystem_error) {
     result.error = "cannot publish immutable payload";
+    return result;
+  }
+  // The activation that follows is durable, so the payload must be too: the
+  // launch check hashes only the libraries and would miss a short asset.
+  if (!FlushFilesystem(payloads.get())) {
+    RemovePayloadTree(result.payload_directory, nullptr);
+    result.error = "cannot persist immutable payload";
   }
   return result;
 }
@@ -1098,6 +1174,8 @@ PayloadGarbageResult PayloadStore::CollectGarbage(
   PayloadGarbageResult result;
   StoreLock lock(root_, &result.error);
   if (!lock) return result;
+  // Every start gets here, and recovery hashes the whole installed payload, so
+  // that is left to the next publication.
   if (!NoPendingRecovery(root_, &result.error)) return result;
   std::set<std::string> retained(keep.begin(), keep.end());
   for (const char* manifest : {"current.json", "previous_good.json"}) {

@@ -74,6 +74,22 @@ TEST(ServerInfoTest, NamesThePlaceByCityRegionAndCountry) {
             "San Mateo, US");
 }
 
+TEST(ServerInfoTest, SplitsTheCountryCodeIntoItsFlag) {
+  const FlaggedPlace ashburn = SplitCountryFlag("Ashburn, US");
+  EXPECT_EQ(ashburn.name, "Ashburn");
+  EXPECT_EQ(ashburn.flag, u8"\U0001F1FA\U0001F1F8");
+  const FlaggedPlace edges = SplitCountryFlag("Washington, D.C., AZ");
+  EXPECT_EQ(edges.name, "Washington, D.C.");
+  EXPECT_EQ(edges.flag, u8"\U0001F1E6\U0001F1FF");
+  const FlaggedPlace country_only = SplitCountryFlag("DE");
+  EXPECT_EQ(country_only.name, "");
+  EXPECT_EQ(country_only.flag, u8"\U0001F1E9\U0001F1EA");
+  for (const char* place : {"Somewhere, Nowhere", "Ashburn", "Ashburn, us", ""}) {
+    EXPECT_EQ(SplitCountryFlag(place).name, place);
+    EXPECT_EQ(SplitCountryFlag(place).flag, "") << place;
+  }
+}
+
 TEST(ServerLocationsTest, ReadsTheCommunityListInItsPublishedForm) {
   const std::vector<nightcap::servers::ServerRange> ranges =
       nightcap::servers::ParseServerLocationList(R"(
@@ -222,15 +238,6 @@ TEST(ServerLocationsTest, PointsABlockWithoutStunAtOneInTheSameCity) {
   std::filesystem::remove_all(directory);
 }
 
-TEST(ServerInfoTest, TheStatsCardShowsOnlyWithSomethingToShow) {
-  EXPECT_FALSE(StatsHaveSomethingToShow(false, false, 40));
-  EXPECT_FALSE(StatsHaveSomethingToShow(false, true, std::nullopt))
-      << "ping alone, unmeasured: no empty card";
-  EXPECT_TRUE(StatsHaveSomethingToShow(false, true, 40));
-  EXPECT_TRUE(StatsHaveSomethingToShow(true, false, std::nullopt));
-  EXPECT_TRUE(StatsHaveSomethingToShow(true, true, std::nullopt));
-}
-
 TEST(ServerInfoTest, RatesPingForTheSignalBars) {
   EXPECT_EQ(RatePing(38), PingRating::kGood);
   EXPECT_EQ(RatePing(79), PingRating::kGood);
@@ -372,6 +379,13 @@ TEST(ServerInfoTest, ReloadAppliesOnlyTheOverlaySettingsTheFileChanged) {
       reloader.Reload(*same_second, &error);
   ASSERT_TRUE(lowered.has_value());
   EXPECT_EQ(lowered->location_offset, 30);
+
+  file.Write("  fps: true\n  position: top_center\n  location_offset: 30\n"
+             "  location_flag: true\n");
+  const std::optional<OverlayConfig> flagged =
+      reloader.Reload(*lowered, &error);
+  ASSERT_TRUE(flagged.has_value());
+  EXPECT_TRUE(flagged->location_flag);
 
   // An overlay key only a newer build knows does not stop reloading.
   file.Write("  fps: false\n  position: top_center\n  location_offset: 30\n"

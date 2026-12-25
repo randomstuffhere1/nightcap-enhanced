@@ -66,6 +66,7 @@ class ServerInfoOverlay final {
     // Where the place came from, named in the label: "Roblox" for its own
     // data center, "ipinfo.io" for the address lookup.
     std::string source;
+    bool place_flag = false;
     int ping_ms = -1;
     int fps = -1;
     bool show_fps = false;

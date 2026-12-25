@@ -2,9 +2,10 @@
 
 #include <algorithm>
 #include <cctype>
-#include <cstdlib>
 
+#include "runtime/discord_rpc.h"
 #include "runtime/roblox_launch_uri.h"
+#include "runtime/roblox_share_link.h"
 #include "runtime/running_instance.h"
 
 namespace nightcap::launcher {
@@ -13,11 +14,6 @@ namespace {
 constexpr std::string_view kExperiencePrefix =
     "roblox://experiences/start?placeId=";
 constexpr char kPasteHint[] = "Paste a place ID or a roblox.com game link.";
-
-bool Launchable(std::string_view link) {
-  mocktail::runtime::RobloxExperienceLaunchRequest request;
-  return mocktail::runtime::ParseRobloxLaunchUri(link, &request).ok();
-}
 
 bool AllDigits(std::string_view text) {
   return !text.empty() && text.size() <= 19 &&
@@ -80,6 +76,12 @@ bool LinkCodeSafe(std::string_view code) {
 
 }  // namespace
 
+bool Launchable(std::string_view link) {
+  mocktail::runtime::RobloxExperienceLaunchRequest request;
+  return nightcap::share_links::ServerShareLinkCode(link).has_value() ||
+         mocktail::runtime::ParseRobloxLaunchUri(link, &request).ok();
+}
+
 std::optional<std::string> JoinLinkFromInput(std::string_view input,
                                              std::string* error) {
   input = Trim(input);
@@ -94,8 +96,14 @@ std::optional<std::string> JoinLinkFromInput(std::string_view input,
     *error = kPasteHint;
     return std::nullopt;
   }
-  // Scheme and host are case-insensitive; the path and query are not.
   std::string lowered(input);
+  // Copied server links carry the server after the '#'.
+  const std::string join_page = std::string(mocktail::runtime::kDiscordJoinPage) + "#";
+  if (StartsWith(input, join_page)) {
+    lowered = "https://www.roblox.com/games/start?" +
+              std::string(input.substr(join_page.size()));
+  }
+  // Scheme and host are case-insensitive; the path and query are not.
   const std::size_t scheme_end = lowered.find("://");
   const std::size_t host_end = lowered.find(
       '/', scheme_end == std::string::npos ? 0 : scheme_end + 3);
@@ -125,9 +133,12 @@ std::optional<std::string> JoinLinkFromInput(std::string_view input,
                                      ? std::string_view{}
                                      : url.substr(query_at + 1);
   std::string_view segment = NextSegment(&path);
-  if (segment == "share") {
-    *error = "Share links aren't supported yet. Open it in your browser "
-             "instead.";
+  if (segment == "share" || segment == "share-links") {
+    // The game looks the code up, signed in, when it opens the link.
+    std::string link = "roblox://navigation/share_links?" + std::string(query);
+    if (Launchable(link)) return link;
+    *error = "Only private server share links open here. Open this one in your "
+             "browser instead.";
     return std::nullopt;
   }
   // Localized pages put the language first: /de/games/<id>.
@@ -189,16 +200,10 @@ void AddSkipLauncher(std::vector<std::string>* environment,
   environment->push_back(prefix + "1");
 }
 
-bool DefaultLauncherRendererToGl() {
-  const char* chosen = std::getenv("GSK_RENDERER");
-  if (chosen != nullptr && *chosen != '\0') return false;
-  return setenv("GSK_RENDERER", "gl", 1) == 0;
-}
-
 PlayCommand BuildPlayCommand(const std::string& program,
                              const std::vector<std::string>& options,
                              const std::string& link, char* const* inherited,
-                             bool launcher_renderer) {
+                             const SoftwareRendering& rendering) {
   PlayCommand command;
   command.arguments.push_back(program);
   command.arguments.insert(command.arguments.end(), options.begin(), options.end());
@@ -209,14 +214,21 @@ PlayCommand BuildPlayCommand(const std::string& program,
       std::string(kPlayProgramVariable) + "=",
       std::string(mocktail::runtime::kRestartProgramVariable) + "=",
       std::string(mocktail::runtime::kInstanceLockVariable) + "=",
-      std::string(kFromLauncherVariable) + "="};
+      std::string(kFromLauncherVariable) + "=",
+      "XDG_ACTIVATION_TOKEN=", "DESKTOP_STARTUP_ID="};
   for (char* const* entry = inherited; entry != nullptr && *entry != nullptr; ++entry) {
     const std::string_view variable(*entry);
-    if (launcher_renderer && StartsWith(variable, "GSK_RENDERER=")) continue;
+    if (rendering.applied && (StartsWith(variable, "GSK_RENDERER=") ||
+                              StartsWith(variable, "GDK_DISABLE="))) {
+      continue;
+    }
     if (std::none_of(std::begin(window_only), std::end(window_only),
                      [&](const std::string& prefix) { return StartsWith(variable, prefix); })) {
       command.environment.emplace_back(variable);
     }
+  }
+  if (!rendering.user_gdk_disable.empty()) {
+    command.environment.push_back("GDK_DISABLE=" + rendering.user_gdk_disable);
   }
   command.environment.push_back(std::string(kFromLauncherVariable) + "=1");
   return command;

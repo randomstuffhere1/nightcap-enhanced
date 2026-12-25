@@ -24,7 +24,6 @@ inline constexpr bool kDefaultVrEnabled = false;
 // vr.mode: on and off force VR or the desktop. auto starts in VR only when
 // SteamVR is running with a headset, which main() checks before launch.
 enum class VrMode { kOff, kOn, kAuto };
-const char* VrModeName(VrMode mode);
 
 enum class GraphicsBackend {
   kAuto,
@@ -113,6 +112,7 @@ inline constexpr std::string_view kVrOptionVariables[] = {
 
 struct OverlayConfig {
   bool location = false;
+  bool location_flag = false;
   int location_offset = 12;
   bool fps = false;
   bool ping = false;

@@ -46,6 +46,8 @@ std::vector<SettingsPage> MarkLive(std::vector<SettingsPage> pages) {
         setting.applies_here = key == "launcher.home_background" ||
                                key == "launcher.home_background_image" ||
                                key == "launcher.window_opacity" ||
+                               key == "launcher.after_play" ||
+                               key == "launcher.reopen_after_game" ||
                                key == "vr.play_button";
       }
     }
@@ -588,6 +590,13 @@ const std::vector<SettingsPage>& SettingsPages() {
                 Live({"overlay.location",
                       "Show after joining",
                       "A popup at the top center.",
+                      SettingKind::kToggle,
+                      {},
+                      "false",
+                      {}}),
+                Live({"overlay.location_flag",
+                      "Country flag",
+                      "Instead of the country code.",
                       SettingKind::kToggle,
                       {},
                       "false",
@@ -1482,6 +1491,26 @@ const std::vector<SettingsPage>& SettingsPages() {
                  {},
                  "false",
                  {}},
+                {"launcher.after_play",
+                 "After Play",
+                 "What the launcher does once the game window shows. Without a "
+                 "tray, Minimize to tray minimizes.",
+                 SettingKind::kChoice,
+                 {
+                     {"keep", "Stay open"},
+                     {"minimize", "Minimize to tray"},
+                     {"close", "Close"},
+                 },
+                 "keep",
+                 {}},
+                {"launcher.reopen_after_game",
+                 "Reopen when the game closes",
+                 "Brings the launcher back once the game ends, crashes "
+                 "included.",
+                 SettingKind::kToggle,
+                 {},
+                 "false",
+                 {}},
                 {"launcher.server_history",
                  "Servers to remember",
                  "Kept in servers.json in the state folder, with the codes "
@@ -1831,8 +1860,15 @@ bool SettingsDocument::IsActive(std::string_view key) const {
   if (key == "cursor" && IsSwitchedOn("input.system_cursor")) {
     return false;
   }
-  if (key == "overlay.location_offset" && !IsSwitchedOn("overlay.location")) {
+  if ((key == "overlay.location_flag" || key == "overlay.location_offset") &&
+      !IsSwitchedOn("overlay.location")) {
     return false;
+  }
+  if (key == "launcher.reopen_after_game") {
+    const std::string after_play = Value("launcher.after_play");
+    if (after_play.empty() || after_play == "keep") {
+      return false;
+    }
   }
   if (key == "overlay.position" && !IsSwitchedOn("overlay.fps") &&
       !IsSwitchedOn("overlay.ping")) {

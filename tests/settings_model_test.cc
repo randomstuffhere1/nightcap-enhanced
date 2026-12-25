@@ -180,10 +180,12 @@ TEST_F(SettingsModelTest, EveryConfigKeyHasARow) {
            "input.raw_mouse", "input.system_cursor", "input.hardware_cursor",
            "input.pump_hz",
            "input.controller_deadzone", "launcher.server_history",
-           "launcher.check_servers",
+           "launcher.check_servers", "launcher.after_play",
+           "launcher.reopen_after_game",
            "launcher.open_game_directly", "launcher.home_background",
            "launcher.home_background_image", "launcher.window_opacity",
-           "overlay.location", "overlay.location_offset", "overlay.fps",
+           "overlay.location", "overlay.location_flag",
+           "overlay.location_offset", "overlay.fps",
            "overlay.ping", "overlay.position",
            "network.use_system_proxy", "network.proxy_scheme",
            "network.proxy_username", "network.proxy_password",
@@ -1273,14 +1275,26 @@ TEST_F(SettingsModelTest, LocationAndPerformanceOverlayAreSeparateGroups) {
   ASSERT_NE(location, nullptr);
   ASSERT_NE(performance, nullptr);
   EXPECT_EQ(location->title, "Server location");
-  ASSERT_EQ(location->settings.size(), 2U);
+  ASSERT_EQ(location->settings.size(), 3U);
   EXPECT_EQ(location->settings[0].key, "overlay.location");
-  EXPECT_EQ(location->settings[1].key, "overlay.location_offset");
+  EXPECT_EQ(location->settings[1].key, "overlay.location_flag");
+  EXPECT_EQ(location->settings[2].key, "overlay.location_offset");
   EXPECT_EQ(performance->title, "Performance overlay");
   ASSERT_EQ(performance->settings.size(), 3U);
   EXPECT_EQ(performance->settings[0].key, "overlay.fps");
   EXPECT_EQ(performance->settings[1].key, "overlay.ping");
   EXPECT_EQ(performance->settings[2].key, "overlay.position");
+}
+
+TEST_F(SettingsModelTest, ReopeningNeedsALauncherThatGoesAway) {
+  SettingsDocument document(file_);
+  std::string error;
+  ASSERT_TRUE(document.Load(&error)) << error;
+  EXPECT_FALSE(document.IsActive("launcher.reopen_after_game"));
+  ASSERT_TRUE(document.Set("launcher.after_play", "minimize", &error)) << error;
+  EXPECT_TRUE(document.IsActive("launcher.reopen_after_game"));
+  ASSERT_TRUE(document.Set("launcher.after_play", "keep", &error)) << error;
+  EXPECT_FALSE(document.IsActive("launcher.reopen_after_game"));
 }
 
 TEST_F(SettingsModelTest, MarksTheSettingsThisWindowAppliesItself) {
@@ -1292,8 +1306,10 @@ TEST_F(SettingsModelTest, MarksTheSettingsThisWindowAppliesItself) {
       }
     }
   }
-  EXPECT_EQ(here, (std::set<std::string_view>{"launcher.home_background",
+  EXPECT_EQ(here, (std::set<std::string_view>{"launcher.after_play",
+                                              "launcher.home_background",
                                               "launcher.home_background_image",
+                                              "launcher.reopen_after_game",
                                               "launcher.window_opacity",
                                               "vr.play_button"}));
 }
@@ -1310,7 +1326,8 @@ TEST_F(SettingsModelTest, MarksTheSettingsThatApplyWithoutARestart) {
     }
   }
   EXPECT_EQ(live, (std::set<std::string_view>{
-                      "overlay.location", "overlay.location_offset",
+                      "overlay.location", "overlay.location_flag",
+                      "overlay.location_offset",
                       "overlay.fps", "overlay.ping", "overlay.position",
                       "window.title", "input.raw_mouse",
                       "input.controller_deadzone",
@@ -1370,9 +1387,11 @@ TEST_F(SettingsModelTest, OverlayPositionNeedsAStatShown) {
   EXPECT_EQ(Find("overlay.location_offset").kind, SettingKind::kNumber);
   EXPECT_EQ(document.Value("overlay.location_offset"), "12");
   EXPECT_FALSE(document.IsActive("overlay.location_offset"));
+  EXPECT_FALSE(document.IsActive("overlay.location_flag"));
 
   ASSERT_TRUE(document.Set("overlay.location", "true", &error)) << error;
   EXPECT_TRUE(document.IsActive("overlay.location_offset"));
+  EXPECT_TRUE(document.IsActive("overlay.location_flag"));
   EXPECT_FALSE(document.IsActive("overlay.position"));
   ASSERT_TRUE(document.Set("overlay.ping", "true", &error)) << error;
   EXPECT_TRUE(document.IsActive("overlay.position"));

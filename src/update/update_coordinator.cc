@@ -921,6 +921,7 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
   StageTimer total_timer("total");
   UpdateLock update_lock(paths.data_root, &result.error);
   if (!update_lock) return result;
+  RemoveStaleWorkspaces(paths.cache_root / "downloads/native-updater");
 
   auto state = ReadStateFile(paths.data_root / "update.json");
   if (!state.is_object()) state = nlohmann::json::object();
@@ -964,7 +965,7 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
       save_phase(state["phase"].get<std::string>());
     return result;
   };
-  save_phase("checking");
+  state["phase"] = "checking";
   const UpdateConfigResult configured = LoadUpdateConfig(paths.config_file);
   result.warnings = configured.warnings;
   if (!configured) {
@@ -1162,7 +1163,6 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
     return finish();
   }
 
-  RemoveStaleWorkspaces(paths.cache_root / "downloads/native-updater");
   const std::filesystem::path workspace = UniqueDirectory(
       paths.cache_root / "downloads/native-updater", &result.error);
   if (!result.error.empty()) return finish();

@@ -757,9 +757,15 @@ Status RobloxTextSurfaceOverlay::OpenFontsLocked(std::int32_t font,
       fonts_point_size_ == point_size) {
     return Status::Ok();
   }
+  const Uint64 started = SDL_GetTicksNS();
   // A failed reopen leaves the fonts already rendering in place, which is what
   // the owner guarantees: it only swaps the old set out once the new one opened.
-  if (!fonts_.Open(ResolveFontFiles(ResolveRobloxTextFont(font)), point_size)) {
+  const bool opened =
+      fonts_.Open(ResolveFontFiles(ResolveRobloxTextFont(font)), point_size);
+  std::fprintf(stderr, "  [input] TextBox fonts opened ms=%.1f files=%zu\n",
+               static_cast<double>(SDL_GetTicksNS() - started) / 1e6,
+               opened ? fonts_.fonts().size() : std::size_t{0});
+  if (!opened) {
     return RasterizationFailure("unable to open a Roblox or fallback font");
   }
   fonts_font_ = font;

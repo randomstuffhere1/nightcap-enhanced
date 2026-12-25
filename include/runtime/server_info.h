@@ -33,7 +33,14 @@ std::string ParseIpInfoPlace(const nlohmann::json& document);
 // answering here keeps the session off any third party.
 std::string BuildRobloxServerUrl(std::string_view server_id);
 std::optional<std::string> ParseRobloxRegion(const nlohmann::json& document);
-bool StatsHaveSomethingToShow(bool fps_on, bool ping_on, std::optional<int> ping_ms);
+
+// "Ashburn, US" as "Ashburn" and the emoji that draws as the US flag. A place
+// that does not end in a two-letter code keeps its text and has no flag.
+struct FlaggedPlace {
+  std::string name;
+  std::string flag;
+};
+FlaggedPlace SplitCountryFlag(std::string_view place);
 enum class PingRating { kGood, kFair, kPoor };
 PingRating RatePing(int ping_ms);
 
@@ -107,6 +114,8 @@ class OverlayConfigReloader final {
     OverlayConfig seen;
   };
   static Baseline Snapshot(const std::filesystem::path& file);
+  // One stat(), without reading the file.
+  static Stamp StampOf(const std::filesystem::path& file);
 
   OverlayConfigReloader(std::filesystem::path file,
                         const OverlayConfig& launched);

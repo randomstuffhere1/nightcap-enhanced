@@ -9,7 +9,7 @@
 
 cmake_minimum_required(VERSION 3.20)
 project(Mocktail
-  VERSION 0.7.2
+  VERSION 0.7.3
   DESCRIPTION "Android Roblox compatibility runtime for Linux"
   LANGUAGES CXX
 )
@@ -324,7 +324,6 @@ add_library(mocktail_update STATIC
   src/update/payload_store.cc
   src/update/pinned_apk_provider.cc
   src/update/readiness_canary.cc
-  src/update/roblox_library_origin.cc
   src/update/roblox_update_offer.cc
   src/update/state_file.cc
   src/update/unsafe_latest_runner.cc
@@ -346,32 +345,6 @@ target_link_libraries(mocktail_update PUBLIC
   Threads::Threads
 )
 mocktail_apply_compile_options(mocktail_update)
-
-# Built in, not read at run time, where a file or variable could add a
-# certificate.
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-  "${PROJECT_SOURCE_DIR}/config/roblox_signing_certificates.json")
-file(READ "${PROJECT_SOURCE_DIR}/config/roblox_signing_certificates.json"
-  _nightcap_signing_json)
-string(JSON _nightcap_certificate_count LENGTH "${_nightcap_signing_json}"
-  trusted_sha256)
-if(_nightcap_certificate_count EQUAL 0)
-  message(FATAL_ERROR "roblox_signing_certificates.json trusts no certificate")
-endif()
-math(EXPR _nightcap_last_certificate "${_nightcap_certificate_count} - 1")
-set(_nightcap_certificates "")
-foreach(_nightcap_index RANGE ${_nightcap_last_certificate})
-  string(JSON _nightcap_certificate GET "${_nightcap_signing_json}"
-    trusted_sha256 ${_nightcap_index})
-  if(NOT _nightcap_certificate MATCHES "^[0-9a-f]+$")
-    message(FATAL_ERROR "bad certificate digest: ${_nightcap_certificate}")
-  endif()
-  list(APPEND _nightcap_certificates "${_nightcap_certificate}")
-endforeach()
-list(JOIN _nightcap_certificates "," _nightcap_certificates)
-set_property(SOURCE src/update/roblox_library_origin.cc APPEND PROPERTY
-  COMPILE_DEFINITIONS
-  "NIGHTCAP_ROBLOX_SIGNING_CERTIFICATES=\"${_nightcap_certificates}\"")
 
 set(MOCKTAIL_RELEASE_KEY
   "${PROJECT_SOURCE_DIR}/packaging/release/nightcap-release.pub" CACHE FILEPATH
@@ -449,7 +422,6 @@ add_library(mocktail_runtime STATIC
   src/runtime/game_session_coordinator.cc
   src/runtime/graphics_launch_policy.cc
   src/runtime/http_client_policy.cc
-  src/runtime/luau_codegen_switch.cc
   src/runtime/memory_limit.cc
   src/runtime/owned_pthread.cc
   src/runtime/performance_policy.cc
@@ -501,6 +473,7 @@ add_library(mocktail_runtime STATIC
   src/runtime/live_config.cc
   src/runtime/session_log.cc
   src/runtime/single_instance_lock.cc
+  src/runtime/software_rendering.cc
   src/runtime/launch_program.cc
   src/runtime/startup_trace.cc
   src/runtime/supported_launch_policy.cc
@@ -570,6 +543,7 @@ target_compile_definitions(mocktail_failure_dialog_runtime PRIVATE
 mocktail_apply_compile_options(mocktail_failure_dialog_runtime)
 
 add_executable(mocktail_failure_dialog
+  src/runtime/software_rendering.cc
   src/ui/mocktail_failure_dialog.cc
 )
 target_include_directories(mocktail_failure_dialog PRIVATE include)
@@ -677,6 +651,7 @@ add_executable(mocktail_settings
   src/ui/launcher_pages.cc
   src/ui/mocktail_settings.cc
   src/ui/plugins_page.cc
+  src/ui/tray_icon.cc
 )
 include(${CMAKE_SOURCE_DIR}/cmake/NightcapIcons.cmake)
 add_dependencies(mocktail_settings nightcap_icon_resource)
@@ -780,7 +755,6 @@ target_link_libraries(mocktail_linker PUBLIC
   mocktail_bionic_abi_exports
 )
 mocktail_apply_compile_options(mocktail_linker)
-target_compile_definitions(mocktail_linker PUBLIC MOCKTAIL_USE_BIONIC_LINKER=1)
 # The Bionic linker expects IPLT boundaries that host executables do not have.
 # These are absolute symbols, and linker_main.cpp takes their addresses, so the
 # code that uses them is not position independent. An optimized build folds

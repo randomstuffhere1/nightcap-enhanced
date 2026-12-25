@@ -291,11 +291,15 @@ constexpr std::array<Field, 5> kIntegrationBooleanFields{
           FieldKind::kBooleanDigits},
 };
 
-constexpr std::array<Field, 7> kLauncherFields{
+constexpr std::array<Field, 9> kLauncherFields{
     Field{"launcher.server_history", "NIGHTCAP_SERVER_HISTORY",
           FieldKind::kBoundedUnsigned, 0,
           static_cast<std::uint32_t>(nightcap::session::kServerHistoryMax)},
+    Field{"launcher.after_play", "NIGHTCAP_AFTER_PLAY", FieldKind::kEnum, 0,
+          0, "keep minimize close"},
     Field{"launcher.check_servers", "NIGHTCAP_CHECK_SERVERS",
+          FieldKind::kBooleanDigits},
+    Field{"launcher.reopen_after_game", "NIGHTCAP_REOPEN_AFTER_GAME",
           FieldKind::kBooleanDigits},
     Field{"launcher.open_game_directly", "NIGHTCAP_OPEN_GAME_DIRECTLY",
           FieldKind::kBooleanDigits},
@@ -431,6 +435,7 @@ bool IsKnownKey(std::string_view key) {
          // The overlay rows are read as a group, and their rules live in the
          // parser below rather than in a field table.
          key == "overlay.server_info" || key == "overlay.location" ||
+         key == "overlay.location_flag" ||
          key == "overlay.location_offset" || key == "overlay.fps" ||
          key == "overlay.ping" || key == "overlay.position" ||
          // The fork's own server location indicator, retired in favour of the
@@ -794,6 +799,7 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
   }
   for (const auto& [key, variable] :
        {std::pair{"overlay.location", "MOCKTAIL_OVERLAY_LOCATION"},
+        std::pair{"overlay.location_flag", "NIGHTCAP_OVERLAY_LOCATION_FLAG"},
         std::pair{"overlay.fps", "MOCKTAIL_OVERLAY_FPS"},
         std::pair{"overlay.ping", "MOCKTAIL_OVERLAY_PING"}}) {
     if (const auto shown = value(key); shown.has_value()) {
@@ -1393,6 +1399,9 @@ bool ExportRuntimeConfigEnvironment(const RuntimeConfig& config,
       SetEnvironmentValue("MOCKTAIL_THEME", config.theme_mode(), error) &&
       SetEnvironmentValue("MOCKTAIL_OVERLAY_LOCATION",
                           config.overlay().location ? "on" : "off", error) &&
+      SetEnvironmentValue("NIGHTCAP_OVERLAY_LOCATION_FLAG",
+                          config.overlay().location_flag ? "on" : "off",
+                          error) &&
       SetEnvironmentValue(
           "MOCKTAIL_OVERLAY_LOCATION_OFFSET",
           std::to_string(config.overlay().location_offset), error) &&

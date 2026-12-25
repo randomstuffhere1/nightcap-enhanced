@@ -297,18 +297,6 @@ std::string BuildNetworkProxyUrl(const NetworkProxyConfig& proxy,
          proxy.host + (ipv6 ? "]" : "") + ":" + std::to_string(proxy.port);
 }
 
-const char* VrModeName(VrMode mode) {
-  switch (mode) {
-    case VrMode::kOn:
-      return "on";
-    case VrMode::kAuto:
-      return "auto";
-    case VrMode::kOff:
-      break;
-  }
-  return "off";
-}
-
 RuntimeConfig RuntimeConfig::FromEnvironment(const Environment& environment) {
   RuntimeConfig config;
   config.headless_ = LegacyEnabled(environment, "MOCKTAIL_HEADLESS");
@@ -356,6 +344,8 @@ RuntimeConfig RuntimeConfig::FromEnvironment(const Environment& environment) {
       environment.GetOr("MOCKTAIL_THEME", config.theme_mode_);
   for (const auto& [name, field] :
        {std::pair{"MOCKTAIL_OVERLAY_LOCATION", &config.overlay_.location},
+        std::pair{"NIGHTCAP_OVERLAY_LOCATION_FLAG",
+                  &config.overlay_.location_flag},
         std::pair{"MOCKTAIL_OVERLAY_FPS", &config.overlay_.fps},
         std::pair{"MOCKTAIL_OVERLAY_PING", &config.overlay_.ping}}) {
     if (const std::optional<bool> shown = InputEnabled(environment, name)) {

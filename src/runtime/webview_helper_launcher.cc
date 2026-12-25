@@ -2,6 +2,7 @@
 
 #include "mocktail/scoped_file_descriptor.h"
 #include "runtime/helper_environment.h"
+#include "runtime/write_all.h"
 
 #include <arpa/inet.h>
 #include <curl/curl.h>
@@ -223,17 +224,27 @@ int ConnectToFreeBsdHost() {
   return descriptor;
 }
 
+// Returns 0 once the helper has closed its end, -1 when nothing is waiting and
+// -2 on an error. A helper that dies with a command unread resets the socket;
+// Linux reports that once and still delivers what the helper had sent, so the
+// read is tried again.
 ssize_t ReceivePacket(WebViewHelperProcess::State *state,
                       std::string *packet) {
   if (!state->tcp) {
     packet->assign(kMaximumWebViewEventPacketBytes, '\0');
-    const ssize_t count = recv(state->control_descriptor, packet->data(),
-                               packet->size(), MSG_DONTWAIT | MSG_TRUNC);
+    const auto receive = [&] {
+      return recv(state->control_descriptor, packet->data(), packet->size(),
+                  MSG_DONTWAIT | MSG_TRUNC);
+    };
+    ssize_t count = receive();
+    if (count < 0 && errno == ECONNRESET) {
+      count = receive();
+    }
     if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
       return -1;
     }
     if (count < 0) {
-      return -2;
+      return errno == ECONNRESET ? 0 : -2;
     }
     if (count > 0 && static_cast<std::size_t>(count) <= packet->size()) {
       packet->resize(static_cast<std::size_t>(count));
@@ -253,7 +264,7 @@ ssize_t ReceivePacket(WebViewHelperProcess::State *state,
       return -1;
     }
     if (count < 0) {
-      return -2;
+      return errno == ECONNRESET ? 0 : -2;
     }
     if (count == 0) {
       return 0;
@@ -332,25 +343,6 @@ bool HasUnsafePath(std::string_view path) {
     segment.push_back(static_cast<char>(decoded));
   }
   return false;
-}
-
-bool WriteAll(int descriptor, std::string_view bytes) {
-  std::size_t offset = 0;
-  while (offset < bytes.size()) {
-    const ssize_t written =
-        write(descriptor, bytes.data() + offset, bytes.size() - offset);
-    if (written < 0) {
-      if (errno == EINTR) {
-        continue;
-      }
-      return false;
-    }
-    if (written == 0) {
-      return false;
-    }
-    offset += static_cast<std::size_t>(written);
-  }
-  return true;
 }
 
 std::string EncodeRequest(std::string_view url) {

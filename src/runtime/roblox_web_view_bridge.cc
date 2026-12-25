@@ -10,6 +10,7 @@
 
 #include "net/curl_support.h"
 #include "runtime/environment.h"
+#include "runtime/status_factories.h"
 #include "webview/roblox_challenge_features.h"
 
 namespace mocktail {
@@ -171,18 +172,6 @@ bool IsRobloxUserId(std::string_view value) {
     }
   }
   return value.size() < kLargest.size() || value <= kLargest;
-}
-
-Status Invalid(std::string message) {
-  return Status::Error(StatusCode::kInvalidArgument, std::move(message));
-}
-
-Status Unavailable(std::string message) {
-  return Status::Error(StatusCode::kUnavailable, std::move(message));
-}
-
-Status FailedPrecondition(std::string message) {
-  return Status::Error(StatusCode::kFailedPrecondition, std::move(message));
 }
 
 Status CopyJniString(JNIEnv* env, jstring value, std::size_t maximum_bytes,

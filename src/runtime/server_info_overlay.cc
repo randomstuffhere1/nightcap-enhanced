@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <utility>
 
@@ -174,11 +175,14 @@ float Triangle(float x, float y, const float (&points)[3][2]) {
 
 struct Fonts {
   TTF_Font* bold = nullptr;
+  TTF_Font* emoji = nullptr;
   float scale = 0.0F;
 
   void Close() {
     CloseTtfFont(bold);
+    CloseTtfFont(emoji);
     bold = nullptr;
+    emoji = nullptr;
     scale = 0.0F;
   }
 };
@@ -258,6 +262,88 @@ std::string FitText(TTF_Font* font, const std::string& text, int maximum) {
   return "…";
 }
 
+struct SurfaceDeleter {
+  void operator()(SDL_Surface* surface) const { SDL_DestroySurface(surface); }
+};
+using Surface = std::unique_ptr<SDL_Surface, SurfaceDeleter>;
+
+// Flags are drawn this much larger and averaged down. At their final size, font
+// hinting leaves see-through lines between a flag's stripes.
+constexpr int kFlagSamples = 4;
+
+// kFlagSamples times the size to draw it at, with premultiplied alpha. Null when
+// the font has no such flag. `fonts` is already open.
+Surface RenderFlag(Fonts* fonts, const std::string& flag) {
+  if (fonts->emoji == nullptr) {
+    const std::string file = RobloxFontPath("TwemojiMozilla.ttf");
+    if (!file.empty()) {
+      fonts->emoji =
+          OpenTtfFont(file.c_str(), 18.0F * fonts->scale * kFlagSamples);
+    }
+  }
+  if (fonts->emoji == nullptr) {
+    return nullptr;
+  }
+  // An unknown country stays two letter tiles instead of joining into one.
+  const int letter_width =
+      TextWidth(fonts->emoji, flag.substr(0, flag.size() / 2));
+  if (TextWidth(fonts->emoji, flag) * 2 > letter_width * 3) {
+    return nullptr;
+  }
+  const Surface rendered(TTF_RenderText_Blended(
+      fonts->emoji, flag.c_str(), 0, SDL_Color{255, 255, 255, 255}));
+  return rendered == nullptr ? nullptr
+                             : Surface(SDL_ConvertSurface(
+                                   rendered.get(), SDL_PIXELFORMAT_RGBA32));
+}
+
+// Centers the visible rows on center_y; a flag is shorter than its glyph box.
+// Averaging starts at the first of them, which keeps thin stripes sharp.
+void DrawFlag(Canvas* canvas, const SDL_Surface& flag, float left,
+              float center_y) {
+  const auto pixel = [&flag](int x, int y) {
+    return static_cast<const std::uint8_t*>(flag.pixels) +
+           static_cast<std::size_t>(y) * flag.pitch + x * 4;
+  };
+  int first = flag.h;
+  int last = -1;
+  for (int y = 0; y < flag.h; ++y) {
+    for (int x = 0; x < flag.w; ++x) {
+      if (pixel(x, y)[3] >= 128) {
+        first = std::min(first, y);
+        last = y;
+      }
+    }
+  }
+  const int top = static_cast<int>(
+      std::lround(center_y - (last + 1 - first) / 2.0F / kFlagSamples));
+  const int x0 = static_cast<int>(std::lround(left));
+  for (int y = first; y <= last; y += kFlagSamples) {
+    for (int x = 0; x < flag.w; x += kFlagSamples) {
+      float sum[4] = {};
+      for (int row = y; row < std::min(y + kFlagSamples, flag.h); ++row) {
+        for (int column = x; column < std::min(x + kFlagSamples, flag.w);
+             ++column) {
+          const std::uint8_t* source = pixel(column, row);
+          // SDL_ttf fills empty pixels with the text color.
+          if (source[3] == 0) {
+            continue;
+          }
+          for (int channel = 0; channel < 4; ++channel) {
+            sum[channel] += source[channel];
+          }
+        }
+      }
+      if (sum[3] > 0.0F) {
+        canvas->Blend(
+            x0 + x / kFlagSamples, top + (y - first) / kFlagSamples,
+            {sum[0] / sum[3], sum[1] / sum[3], sum[2] / sum[3], 1.0F},
+            sum[3] / (255.0F * kFlagSamples * kFlagSamples));
+      }
+    }
+  }
+}
+
 struct Card {
   std::vector<std::uint8_t> rgba;
   int width = 0;
@@ -283,17 +369,29 @@ std::string ReadingText(int value, const char* unit) {
 
 std::optional<Card> DrawPopup(Fonts* fonts, float scale,
                               const std::string& place,
-                              const std::string& source, int view_width) {
+                              const std::string& source, bool show_flag,
+                              int view_width) {
   if (!OpenFonts(fonts, scale)) {
     return std::nullopt;
+  }
+  std::string title = place;
+  Surface flag;
+  if (show_flag) {
+    FlaggedPlace split = SplitCountryFlag(place);
+    if (!split.flag.empty()) {
+      flag = RenderFlag(fonts, split.flag);
+    }
+    if (flag != nullptr) {
+      title = std::move(split.name);
+    }
   }
   // The notice is a single line, and the line is the message. Where the answer
   // came from is kept to a short tag: it is worth knowing that the host asked
   // Roblox rather than a third party, but a sentence about it would crowd out
   // the place the player came for.
   const std::string label = source.empty()
-                                 ? place
-                                 : "Server location: " + place + " (" +
+                                 ? title
+                                 : "Server location: " + title + " (" +
                                        source + ")";
   const float unit = scale;
   const float height = std::round(44.0F * unit);
@@ -301,16 +399,22 @@ std::optional<Card> DrawPopup(Fonts* fonts, float scale,
   const float pad_right = 18.0F * unit;
   const float pin_width = 20.0F * unit;
   const float pin_gap = 6.0F * unit;
+  const float flag_gap =
+      flag != nullptr && !title.empty() ? 7.0F * unit : 0.0F;
+  const float flag_width =
+      flag != nullptr ? std::ceil(static_cast<float>(flag->w) / kFlagSamples)
+                      : 0.0F;
   // The card takes at most three quarters of the window, so a long place name
   // is cut rather than drawn off the screen.
   const int maximum_text = std::max(
       0, static_cast<int>(view_width * 0.75F) -
-             static_cast<int>(pad_left + pin_width + pin_gap + pad_right));
+             static_cast<int>(pad_left + pin_width + pin_gap + flag_gap +
+                              flag_width + pad_right));
   const std::string fitted = FitText(fonts->bold, label, maximum_text);
   const float title_width =
       static_cast<float>(TextWidth(fonts->bold, fitted));
-  const float width =
-      std::ceil(pad_left + pin_width + pin_gap + title_width + pad_right);
+  const float width = std::ceil(pad_left + pin_width + pin_gap + title_width +
+                                flag_gap + flag_width + pad_right);
   Canvas canvas(static_cast<int>(width), static_cast<int>(height));
   const float center_y = height / 2.0F;
   DrawCapsule(&canvas, width, height, kPanel);
@@ -330,7 +434,12 @@ std::optional<Card> DrawPopup(Fonts* fonts, float scale,
                                 -Circle(x, y, pin_x, head_y, 2.2F * unit));
               });
   cursor += pin_width + pin_gap;
-  DrawText(&canvas, fonts->bold, fitted, cursor, center_y, kInk);
+  if (!fitted.empty()) {
+    DrawText(&canvas, fonts->bold, fitted, cursor, center_y, kInk);
+  }
+  if (flag != nullptr) {
+    DrawFlag(&canvas, *flag, cursor + title_width + flag_gap, center_y);
+  }
   return Finish(canvas);
 }
 
@@ -455,8 +564,10 @@ namespace {
 
 void LogSettings(const OverlayConfig& config) {
   std::fprintf(stderr,
-               "  [server-info] location %s, fps %s, ping %s, stats at %s\n",
-               config.location ? "on" : "off", config.fps ? "on" : "off",
+               "  [server-info] location %s, flag %s, fps %s, ping %s, "
+               "stats at %s\n",
+               config.location ? "on" : "off",
+               config.location_flag ? "on" : "off", config.fps ? "on" : "off",
                config.ping ? "on" : "off",
                std::string(OverlayPositionName(config.position)).c_str());
 }
@@ -467,9 +578,10 @@ bool ServerInfoOverlay::Content::operator==(const Content& other) const {
   return visible == other.visible && show_popup == other.show_popup &&
          show_hud == other.show_hud && popup_alpha == other.popup_alpha &&
          hud_alpha == other.hud_alpha && place == other.place &&
-         source == other.source && ping_ms == other.ping_ms &&
-         fps == other.fps && show_fps == other.show_fps &&
-         show_ping == other.show_ping && position == other.position &&
+         source == other.source && place_flag == other.place_flag &&
+         ping_ms == other.ping_ms && fps == other.fps &&
+         show_fps == other.show_fps && show_ping == other.show_ping &&
+         position == other.position &&
          location_offset == other.location_offset &&
          pixel_width == other.pixel_width &&
          pixel_height == other.pixel_height && scale == other.scale;
@@ -663,8 +775,7 @@ void ServerInfoOverlay::Run() {
         window::GetWindowViewportSnapshot();
     const bool can_show = ttf_ready && viewport.valid();
     const bool want_popup = can_show && looks_up && now < notice_until;
-    const bool want_hud = can_show && shows_hud && in_game &&
-                          StatsHaveSomethingToShow(hud_fps, hud_ping, ping);
+    const bool want_hud = can_show && shows_hud && server.in_session;
     if (!can_show) {
       popup_opacity = 0.0F;
       hud_opacity = 0.0F;
@@ -693,10 +804,11 @@ void ServerInfoOverlay::Run() {
       if (content.show_popup) {
         content.place = place;
         content.source = source;
+        content.place_flag = config.location_flag;
       }
       if (content.show_hud) {
         content.show_fps = hud_fps;
-        content.show_ping = hud_ping && ping.has_value();
+        content.show_ping = hud_ping;
         content.fps = hud_fps ? fps : -1;
         content.ping_ms = hud_ping ? ping.value_or(-1) : -1;
         content.position = config.position;
@@ -720,9 +832,11 @@ void ServerInfoOverlay::Run() {
     if (content.show_popup &&
         (!popup_card.has_value() || popup_drawn.place != content.place ||
          popup_drawn.source != content.source ||
+         popup_drawn.place_flag != content.place_flag ||
          popup_drawn.scale != content.scale)) {
       popup_card = DrawPopup(&fonts, content.scale, content.place,
-                             content.source, content.pixel_width);
+                             content.source, content.place_flag,
+                             content.pixel_width);
       popup_drawn = content;
     }
     if (content.show_hud &&

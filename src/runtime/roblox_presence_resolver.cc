@@ -14,6 +14,7 @@
 #include "runtime/environment.h"
 #include "runtime/roblox_cookie_store.h"
 #include "runtime/runtime_paths.h"
+#include "runtime/status_factories.h"
 
 namespace mocktail {
 namespace runtime {
@@ -21,10 +22,6 @@ namespace {
 
 // Matches the ceiling the other Roblox API readers use.
 constexpr std::size_t kMaximumResponseBytes = 512U * 1024U;
-
-Status Invalid(std::string message) {
-  return Status::Error(StatusCode::kInvalidArgument, std::move(message));
-}
 
 }  // namespace
 

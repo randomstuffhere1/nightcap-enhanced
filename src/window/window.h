@@ -86,6 +86,9 @@ using FirstPresentListener = void (*)(void* context);
 void SetFirstPresentListener(FirstPresentListener listener, void* context);
 void ClearFirstPresentListener();
 
+// Called on the main thread when the window appears. Set it before Init.
+void SetShownListener(void (*listener)(void* context), void* context);
+
 // Registers the sole consumer of converted input and focus events.
 bool SetPlatformEventObserver(PlatformEventObserver observer, void* context);
 void ClearPlatformEventObserver();
@@ -97,6 +100,7 @@ void ClearMouseLockQueryCallback();
 // Gates the RMB camera-drag fallback, which only stands in for a camera and
 // must not capture over the app surface's own UI.
 void SetGameSessionActive(bool active);
+bool GameSessionActive();
 
 // The system cursor that stands in for the one Roblox draws this frame, and
 // for kCustom the game's picture. Called from Roblox's render thread.
