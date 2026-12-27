@@ -405,6 +405,32 @@ void RestartNightcap(bool after_ota_patches) {
   }
 }
 
+// Must run before the join link is zeroed and before Roblox loads.
+void RestartWithLocalProxy() {
+  const mocktail::runtime::ProcessEnvironment environment;
+  const mocktail::runtime::RuntimeConfigLoadResult saved =
+      mocktail::runtime::LoadRuntimeConfig(
+          environment,
+          mocktail::runtime::RuntimePaths::FromEnvironment(environment)
+              .config_file());
+  if (!saved || saved.config.use_system_proxy()) return;
+  std::optional<mocktail::runtime::LaunchCommand> command =
+      mocktail::runtime::ReadLaunchCommand(getpid());
+  if (!command.has_value() || command->environment.empty() ||
+      !mocktail::runtime::AddLocalProxy(saved.config.network_proxy(),
+                                        &command->environment)) {
+    return;
+  }
+  nightcap::launcher::AddSkipLauncher(&command->environment, nullptr);
+  std::cout.flush();
+  std::cerr.flush();
+  std::string error;
+  if (!mocktail::runtime::ReplaceProcess("/proc/self/exe", *command, &error)) {
+    std::cerr << "  [network] cannot start again with the proxy: " << error
+              << '\n';
+  }
+}
+
 void PromptFirstLaunchSignIn(
     const mocktail::runtime::ProcessEnvironment& environment,
     const mocktail::runtime::RuntimePaths& paths,
@@ -862,6 +888,11 @@ static int RealMain(int argc, char* argv[]) {
   // Before anything else, so the startup timeline starts at the process rather
   // than at the first phase that happens to report itself.
   mocktail::runtime::InitStartupTrace();
+  // Restarts reuse the old environment, where the proxy may since be off.
+  if (std::getenv(mocktail::runtime::kNightcapProxyAddedVariable) != nullptr) {
+    unsetenv("HTTPS_PROXY");
+    unsetenv(mocktail::runtime::kNightcapProxyAddedVariable);
+  }
   ConfigureHostDriverEnvironment();
   // vr.mode: auto asks SteamVR for a headset from a copy of this process.
   if (const char* probe = std::getenv(mocktail::vr::kHeadsetProbeEnvironment);
@@ -930,6 +961,7 @@ static int RealMain(int argc, char* argv[]) {
     g_launcher_link = command_line.options.raw_launch_argument;
   }
   RunLauncher(command_line.options, argc, argv);
+  if (!command_line.options.force_run_latest) RestartWithLocalProxy();
   // Normalize inherited process state before bootstrap or helpers can create
   // threads. Keep research/canary resource limits under their caller's control.
   const std::string process_launch_diagnostics =

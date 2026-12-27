@@ -76,7 +76,7 @@ the server's address is sent, never yours. With the popup off, nothing is
 looked up, even with the frame rate or ping shown.
 
 To see the location again during a game, pick **Show Server Location** from
-Nightcap's menu in the taskbar or app launcher, or run
+Nightcap's menu in the tray, taskbar or app launcher, or run
 `mocktail --show-location`
 (`flatpak run io.github.CoderDayton.nightcap --show-location`). Bind that
 command in your desktop's shortcut settings to show it with a key.
@@ -211,7 +211,7 @@ mocktail --vr
 Or turn on **Play VR button** on the VR tab of the settings window and press
 **Play VR**. The Flatpak works only with the Flathub WiVRn.
 
-The [README](README.md#experimental-vr) and [docs/VR.md](docs/VR.md) have the
+The [README](README.md#vr) and [docs/VR.md](docs/VR.md) have the
 details, including how to try it without a headset.
 
 ## Why does the window flash coloured lines when I go fullscreen?

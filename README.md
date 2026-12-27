@@ -125,6 +125,22 @@ the list below and nothing else. In a clone with both remotes,
 - **`window.close_on_leave`** closes Nightcap when you leave an experience
   rather than leaving it open on the Roblox home screen.
 
+## Quick install
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/randomstuffhere1/nightcap-enhanced/main/site/install.sh | bash
+```
+
+The script installs the newest nightly build from this fork's `nightly` release:
+on x86_64 it offers the pacman package on Arch-based systems, the RPM on Fedora
+44/45, the DEB on Ubuntu 26.04+, and the AppImage elsewhere. On aarch64 it
+offers the DEB or RPM where one fits and otherwise builds the `nightly` tag from
+source into `~/.local`, after offering to install the build packages. Downloads
+are installed only when they match this fork's signed `SHA256SUMS`. Run it again
+to update. Options go after `bash -s --`, for example
+`... | bash -s -- --method appimage`; `--uninstall` removes Nightcap, and
+`--purge` also deletes its settings and downloaded Roblox.
+
 ## Install with AppImage
 
 Grab the AppImage from the
@@ -477,9 +493,9 @@ To run the same checks as CI before each commit and push, install
 lefthook install
 ```
 
-## Experimental VR
+## VR
 
-Experimental OpenXR VR support on Linux `x86_64` using WiVRn or SteamVR/ALVR.
+OpenXR VR support on Linux `x86_64` using WiVRn or SteamVR/ALVR.
 
 VR finds the Roblox addresses it needs at start-up, so it follows Roblox
 updates without a new Nightcap. If they can't be found, `--vr` stops with the
