@@ -5,6 +5,11 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+### Startup
+
+- A stuck download of Roblox's settings is dropped after 25 seconds, and the game starts with the last saved
+  copy.
+
 ### Install
 
 - One command installs or updates this fork's nightly Nightcap:
@@ -14,6 +19,8 @@ Release notes on GitHub are taken from the matching section here.
 ### Launcher
 
 - The tray menu can show the server location, and its items are regrouped and renamed.
+- Each server on the Servers page has a menu: add the game to your desktop or app menu, copy the server link,
+  or remove it from the list.
 
 ### Fixed
 

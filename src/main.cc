@@ -1966,9 +1966,12 @@ static int RealMain(int argc, char* argv[]) {
     }
     mocktail::services::AuthService auth_service(*http_client);
     mocktail::runtime::StartupTraceMark("auth-begin");
-    const mocktail::services::ClientSettingsOptions flag_options =
+    mocktail::services::ClientSettingsOptions flag_options =
         mocktail::services::ClientSettingsOptionsFromEnvironment(
             environment, paths.cache_root());
+    // Declared before `flags`, whose thread reads it until it ends.
+    std::atomic<bool> drop_flags{false};
+    flag_options.cancel = &drop_flags;
     std::future<mocktail::services::ClientSettingsResult> flags;
     if (flag_options.fetch) {
       flags = std::async(std::launch::async, [http_client, &flag_options] {
@@ -1986,6 +1989,12 @@ static int RealMain(int argc, char* argv[]) {
     if (flags.valid()) {
       // curl reads the environment, so the thread must end before any setenv.
       const auto flag_wait_started = std::chrono::steady_clock::now();
+      if (mocktail::services::CancelLateClientSettings(
+              flags, drop_flags, mocktail::services::kNightcapSettingsWait)) {
+        std::cerr << "  [settings] Roblox settings download not back after "
+                  << mocktail::services::kNightcapSettingsWait.count()
+                  << " s; cancelling it\n";
+      }
       client_settings = flags.get();
       LogStartupStep("flag_wait_after_sign_in", flag_wait_started);
     }
