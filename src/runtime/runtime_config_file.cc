@@ -174,6 +174,8 @@ enum class FieldKind {
   // As above, but an empty value is allowed: an empty Discord presence field
   // hides that field rather than failing the load.
   kBoundedOptionalString,
+  // A bindable key name from runtime/bindable_keys.h, or "off".
+  kOverlayEditKey,
   // No validation at all. Only for values the consumer re-validates itself.
   kPassthrough,
   // Comma-separated setting keys: lower-case letters, digits, '_', '.' and
@@ -365,6 +367,20 @@ constexpr std::array<Field, 6> kDiscordOptionalStringFields{
 // Keys accepted explicitly in ValidateAndMap, including retired keys kept so old
 // configs still load. Everything else comes from the tables above, so the list of
 // accepted keys cannot drift away from the list of handled keys.
+constexpr std::array<Field, 6> kOverlayFields{
+    Field{"overlay.update_interval_ms", "NIGHTCAP_OVERLAY_UPDATE_INTERVAL_MS",
+          FieldKind::kEnum, 0, 0, "250 500 1000 2000 4000"},
+    Field{"overlay.edit_key", "NIGHTCAP_OVERLAY_EDIT_KEY",
+          FieldKind::kOverlayEditKey},
+    Field{"overlay.keys", "NIGHTCAP_OVERLAY_KEYS", FieldKind::kBooleanOnOff},
+    Field{"overlay.keys_style", "NIGHTCAP_OVERLAY_KEYS_STYLE",
+          FieldKind::kEnum, 0, 0, "keycaps outline pill"},
+    Field{"overlay.keys_preset", "NIGHTCAP_OVERLAY_KEYS_PRESET",
+          FieldKind::kEnum, 0, 0, "movement action full"},
+    Field{"overlay.keys_mouse", "NIGHTCAP_OVERLAY_KEYS_MOUSE",
+          FieldKind::kEnum, 0, 0, "off clicks movement"},
+};
+
 constexpr std::array<std::string_view, 30> kHandledKeys{
     "version",
     "device",
@@ -418,6 +434,7 @@ bool IsKnownKey(std::string_view key) {
   return Contains(key, kHandledKeys) || Contains(key, kGraphicsFields) ||
          Contains(key, kPerformanceFields) ||
          Contains(key, kWindowAndDeviceFields) || Contains(key, kInputFields) ||
+         Contains(key, kOverlayFields) ||
          Contains(key, kVRFields) ||
          Contains(key, kIntegrationBooleanFields) ||
          Contains(key, kLauncherFields) ||
@@ -432,8 +449,8 @@ bool IsKnownKey(std::string_view key) {
          key == "network.proxy_password" || key == "network.ca_bundle" ||
          key == "input.system_cursor" || key == "input.hardware_cursor" ||
          key == "integrations.discord_rpc.application_id" ||
-         // The overlay rows are read as a group, and their rules live in the
-         // parser below rather than in a field table.
+         // The older overlay rows are read as a group, and their rules live in
+         // the parser below rather than in a field table.
          key == "overlay.server_info" || key == "overlay.location" ||
          key == "overlay.location_flag" ||
          key == "overlay.location_offset" || key == "overlay.fps" ||
@@ -559,6 +576,15 @@ bool MapField(const Field& field, std::string_view value, ValueMap* environment,
       (*environment)[std::string(field.variable)] = std::string(value);
       return true;
     }
+    case FieldKind::kOverlayEditKey:
+      if (!ParseOverlayEditKey(value).has_value()) {
+        *error = prefix +
+                 " must be off, or a key or mouse button such as f8, left_alt,"
+                 " or mouse_4";
+        return false;
+      }
+      (*environment)[std::string(field.variable)] = std::string(value);
+      return true;
     case FieldKind::kPassthrough:
       (*environment)[std::string(field.variable)] = std::string(value);
       return true;
@@ -910,6 +936,9 @@ bool ValidateAndMap(const ValueMap& yaml, ValueMap* environment,
     (*environment)["MOCKTAIL_WIN_TITLE"] = *title;
   }
   if (!ApplyFields(kInputFields, yaml, environment, error)) {
+    return false;
+  }
+  if (!ApplyFields(kOverlayFields, yaml, environment, error)) {
     return false;
   }
   if (!ApplyFields(kVRFields, yaml, environment, error)) {
@@ -1413,6 +1442,26 @@ bool ExportRuntimeConfigEnvironment(const RuntimeConfig& config,
                           std::string(OverlayPositionName(
                               config.overlay().position)),
                           error) &&
+      SetEnvironmentValue(
+          "NIGHTCAP_OVERLAY_UPDATE_INTERVAL_MS",
+          std::to_string(config.overlay().update_interval_ms), error) &&
+      SetEnvironmentValue(
+          "NIGHTCAP_OVERLAY_EDIT_KEY",
+          std::string(OverlayEditKeyName(config.overlay().edit_key)), error) &&
+      SetEnvironmentValue("NIGHTCAP_OVERLAY_KEYS",
+                          config.overlay().keys ? "on" : "off", error) &&
+      SetEnvironmentValue(
+          "NIGHTCAP_OVERLAY_KEYS_STYLE",
+          std::string(NameFor(kOverlayKeyStyles, config.overlay().keys_style)),
+          error) &&
+      SetEnvironmentValue("NIGHTCAP_OVERLAY_KEYS_PRESET",
+                          std::string(NameFor(kOverlayKeyPresets,
+                                              config.overlay().keys_preset)),
+                          error) &&
+      SetEnvironmentValue(
+          "NIGHTCAP_OVERLAY_KEYS_MOUSE",
+          std::string(NameFor(kOverlayKeyMouse, config.overlay().keys_mouse)),
+          error) &&
       SetEnvironmentValue("MOCKTAIL_WIN_WIDTH",
                           std::to_string(config.window().width), error) &&
       SetEnvironmentValue("MOCKTAIL_WIN_HEIGHT",

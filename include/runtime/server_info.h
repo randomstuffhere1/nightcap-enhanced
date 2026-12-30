@@ -75,7 +75,6 @@ struct OverlayRect {
 struct OverlayLayout {
   OverlayRect popup;
   OverlayRect hud;
-  OverlayRect bounds;
 };
 
 OverlayLayout LayOutOverlay(OverlayPosition hud_position, int view_width,

@@ -72,8 +72,9 @@ side by side.
 - **Correct device info.** Roblox sees your real RAM and screen size.
 - **Smoother mouse and a cooler PC.** Optional raw mouse input, and less CPU
   use while idle.
-- **Overlays.** Your frame rate, your ping, and the server's location, drawn
-  over the game.
+- **Overlays.** Your frame rate, your ping, the keys you press, and the
+  server's location, drawn over the game. Press F8 in game to move, resize
+  and switch them.
 - **Discord.** Shows the game you are playing.
 - **Plugins.** Small JavaScript add-ons, such as a Now Playing panel, each in
   its own sandbox with only the permissions you accept at install. Settings >
