@@ -329,6 +329,8 @@ RuntimeConfig RuntimeConfig::FromEnvironment(const Environment& environment) {
   config.use_libsecret_ = environment.GetOr("MOCKTAIL_USE_LIBSECRET", "0") == "1";
   config.open_game_directly_ =
       environment.GetOr("NIGHTCAP_OPEN_GAME_DIRECTLY", "0") == "1";
+  config.minimizes_after_play_ =
+      environment.GetOr("NIGHTCAP_AFTER_PLAY", "") == "minimize";
   config.roblox_library_path_ = environment.GetOr(
       "ROBLOX_LIB_PATH", config.roblox_library_path_.string());
   config.graphics_backend_name_ = environment.GetOr(
@@ -398,6 +400,10 @@ RuntimeConfig RuntimeConfig::FromEnvironment(const Environment& environment) {
                &config.overlay_.keys_preset);
   read_overlay("NIGHTCAP_OVERLAY_KEYS_MOUSE", named(kOverlayKeyMouse),
                &config.overlay_.keys_mouse);
+  read_overlay("NIGHTCAP_OVERLAY_KEYS_DEVICE", named(kOverlayKeyDevices),
+               &config.overlay_.keys_device);
+  read_overlay("NIGHTCAP_OVERLAY_KEYS_CONTROLLER",
+               named(kOverlayKeyControllers), &config.overlay_.keys_controller);
   read_overlay("NIGHTCAP_OVERLAY_EDIT_KEY", &ParseOverlayEditKey,
                &config.overlay_.edit_key);
   if (const auto servers = environment.Get("NIGHTCAP_SERVER_HISTORY");
@@ -452,6 +458,11 @@ RuntimeConfig RuntimeConfig::FromEnvironment(const Environment& environment) {
           InputEnabled(environment, "MOCKTAIL_RAW_MOUSE");
       raw_mouse.has_value()) {
     config.input_capabilities_.raw_mouse = *raw_mouse;
+  }
+  if (const std::optional<bool> anti_afk =
+          InputEnabled(environment, "NIGHTCAP_ANTI_AFK");
+      anti_afk.has_value()) {
+    config.input_capabilities_.anti_afk = *anti_afk;
   }
   if (const std::optional<bool> system_cursor =
           InputEnabled(environment, "MOCKTAIL_SYSTEM_CURSOR");

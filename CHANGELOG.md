@@ -5,21 +5,44 @@ Release notes on GitHub are taken from the matching section here.
 
 ## [Unreleased]
 
+## [0.7.4] - 2026-12-31
+
 ### Overlays
 
+- A new keys and mouse overlay shows what you press, in three styles and three sets of keys. Nothing lights
+  up while you type in the chat.
+- It turns into an Xbox or PlayStation controller when you use one, and back when you use the keyboard or
+  mouse. Device and Controller picture in Settings let you pick instead.
 - Press F8 in game to edit the overlays: drag them, resize them by scrolling or pulling a corner, set their
   opacity, and switch each one on or off. They stay where you put them at any window size.
 - They snap to the screen and to each other. Hold Shift to snap to a grid.
-- New keys and mouse overlay shows what you press, in three styles and three sets of keys. Nothing lights up
-  while you type in the chat.
-- `overlay.update_interval_ms` sets how often the FPS and ping change, from 250 ms to 4 seconds.
 - Settings has an Overlays page, where you can also pick another edit key by pressing it.
 - An open Settings window shows what you change in game right away.
+- `overlay.update_interval_ms` sets how often the FPS and ping change, from 250 ms to 4 seconds.
 
-### Startup
+### Performance
 
-- A stuck download of Roblox's settings is dropped after 25 seconds, and the game starts with the last saved
-  copy.
+- Textures load about 45% faster on NVIDIA and other graphics cards without ETC2, and solid textures look
+  closer to the originals.
+
+### Launcher
+
+- A redesigned sidebar; its header shows the version and opens updates when clicked.
+- The FFlags page shows your flags and presets right away, with no window to open first.
+- Settings pages are grouped under Roblox, Online and Nightcap, with fewer pages to look through.
+- Each server on the Servers page has a menu: add the game to your desktop or app menu, copy the server link,
+  or remove it from the list.
+- The tray menu can show the server location, and its items are regrouped and renamed.
+- With Minimize to tray, the tray icon also shows when you join from a browser or start the game directly.
+
+### Input
+
+- New Anti-AFK switch under Settings → Game, so Roblox doesn't kick you after 20 idle minutes.
+
+### Roblox
+
+- Runs Roblox 2.751.1608 on x86_64 and ARM64, and new installs start on it.
+- Testing a new Roblox version no longer opens a game window on your screen.
 
 ### Install
 
@@ -27,19 +50,16 @@ Release notes on GitHub are taken from the matching section here.
   `curl -fsSL https://raw.githubusercontent.com/randomstuffhere1/nightcap-enhanced/main/site/install.sh`
   piped to `bash`.
 
-### Launcher
-
-- The tray menu can show the server location, and its items are regrouped and renamed.
-- Each server on the Servers page has a menu: add the game to your desktop or app menu, copy the server link,
-  or remove it from the list.
-
 ### Fixed
 
 - The game no longer freezes for about 1.7 seconds, 45 seconds after launch, in some sessions.
-- The FPS and ping overlay stays on screen when your connection drops. A ping it can't measure reads
-  `-- ms`, and the real one comes back with the connection.
+- A stuck download of Roblox's settings is dropped after 25 seconds, and the game starts with the last saved
+  copy.
 - With a proxy on your own PC, the game now starts with the proxy already set, which stops a false
   "Roblox closed unexpectedly" message at launch.
+- The FPS and ping overlay stays on screen when your connection drops. A ping it can't measure reads
+  `-- ms`, and the real one comes back with the connection.
+- A controller plugged in while the game is open is now picked up on setups where it was only found at launch.
 
 ## [0.7.3] - 2026-12-24
 
@@ -1191,7 +1211,8 @@ First Nightcap release, forked from komaruworld/mocktail.
 - The FMOD output-device bridge is optional, so the updater no longer fails without it.
 - The AppImage build no longer fails on stale checksums for the slimmed Arch packages.
 
-[Unreleased]: https://github.com/CoderDayton/nightcap/compare/v0.7.3...HEAD
+[Unreleased]: https://github.com/CoderDayton/nightcap/compare/v0.7.4...HEAD
+[0.7.4]: https://github.com/CoderDayton/nightcap/releases/tag/v0.7.4
 [0.7.3]: https://github.com/CoderDayton/nightcap/releases/tag/v0.7.3
 [0.7.2]: https://github.com/CoderDayton/nightcap/releases/tag/v0.7.2
 [0.7.1]: https://github.com/CoderDayton/nightcap/releases/tag/v0.7.1

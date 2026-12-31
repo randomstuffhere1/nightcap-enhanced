@@ -55,9 +55,9 @@ side by side.
   that do not do this; set `graphics.pipeline_cache: off` to turn it off.
 - **Your own cursors, fonts and sounds.** Drop files in
   `~/.local/share/mocktail/asset_overlay` and Nightcap uses them. The layout
-  matches Sober's `asset_overlay` folder. Settings > Appearance lets you pick
-  a font and set the arrow, pointer and text cursors from PNGs. Settings >
-  Sounds lets you replace and preview character sounds. See
+  matches Sober's `asset_overlay` folder. Settings > Mods lets you pick
+  a font, set the arrow, pointer and text cursors from PNGs, and replace and
+  preview character sounds. See
   [`textures/`](textures/README.md) for which folder to use.
 - **Plays more games.** Nightcap answers a server check that some experiences
   use, so you can join and stay in those too.
@@ -224,7 +224,7 @@ a new one:
 | `.rpm` | yes | yes |
 
 Each package has a `.sha256` beside it, and `SHA256SUMS` lists them all.
-Check for a new build in **Settings → About**. Self-installation requires a
+Check for a new build in **Settings → System**. Self-installation requires a
 signed `SHA256SUMS` from this fork. Nightly AppImages can install signed updates
 in the background if `updates.nightcap` is set to `auto`.
 
@@ -301,7 +301,7 @@ Put a JSON object in `$XDG_CONFIG_HOME/mocktail/fflags.json` (usually
 `~/.config/mocktail/fflags.json`). Nightcap applies it on the next launch.
 [docs/FFLAGS.md](docs/FFLAGS.md) lists recommended flags, ones to avoid, and
 which flags Nightcap sets itself.
-**Advanced → FFlag overrides** in the [settings window](#settings) edits
+The **FFlags** page in the [settings window](#settings) edits
 this file: each known flag says what it does, like more FPS or less video
 memory, and what it costs. Flags can be
 turned off without deleting them, and sets of flags are kept as presets in

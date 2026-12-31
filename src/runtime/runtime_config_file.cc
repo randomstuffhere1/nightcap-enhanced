@@ -246,7 +246,7 @@ constexpr std::array<Field, 5> kWindowAndDeviceFields{
           FieldKind::kBooleanDigits},
 };
 
-constexpr std::array<Field, 7> kInputFields{
+constexpr std::array<Field, 8> kInputFields{
     Field{"window.high_dpi", "MOCKTAIL_WIN_HIGH_DPI",
           FieldKind::kBooleanDigits},
     Field{"window.close_on_leave", "MOCKTAIL_WIN_CLOSE_ON_LEAVE",
@@ -254,6 +254,7 @@ constexpr std::array<Field, 7> kInputFields{
     Field{"input.touch_enabled", "MOCKTAIL_TOUCH_MODE",
           FieldKind::kBooleanOnOff},
     Field{"input.raw_mouse", "MOCKTAIL_RAW_MOUSE", FieldKind::kBooleanOnOff},
+    Field{"input.anti_afk", "NIGHTCAP_ANTI_AFK", FieldKind::kBooleanOnOff},
     Field{"input.controller_deadzone", "MOCKTAIL_CONTROLLER_DEADZONE",
           FieldKind::kBoundedUnsigned, 0, kMaximumControllerDeadzone},
     Field{"input.pump_hz", "MOCKTAIL_INPUT_PUMP_HZ",
@@ -367,7 +368,7 @@ constexpr std::array<Field, 6> kDiscordOptionalStringFields{
 // Keys accepted explicitly in ValidateAndMap, including retired keys kept so old
 // configs still load. Everything else comes from the tables above, so the list of
 // accepted keys cannot drift away from the list of handled keys.
-constexpr std::array<Field, 6> kOverlayFields{
+constexpr std::array<Field, 8> kOverlayFields{
     Field{"overlay.update_interval_ms", "NIGHTCAP_OVERLAY_UPDATE_INTERVAL_MS",
           FieldKind::kEnum, 0, 0, "250 500 1000 2000 4000"},
     Field{"overlay.edit_key", "NIGHTCAP_OVERLAY_EDIT_KEY",
@@ -379,6 +380,10 @@ constexpr std::array<Field, 6> kOverlayFields{
           FieldKind::kEnum, 0, 0, "movement action full"},
     Field{"overlay.keys_mouse", "NIGHTCAP_OVERLAY_KEYS_MOUSE",
           FieldKind::kEnum, 0, 0, "off clicks movement"},
+    Field{"overlay.keys_device", "NIGHTCAP_OVERLAY_KEYS_DEVICE",
+          FieldKind::kEnum, 0, 0, "auto keys controller"},
+    Field{"overlay.keys_controller", "NIGHTCAP_OVERLAY_KEYS_CONTROLLER",
+          FieldKind::kEnum, 0, 0, "auto xbox playstation"},
 };
 
 constexpr std::array<std::string_view, 30> kHandledKeys{
@@ -1462,6 +1467,14 @@ bool ExportRuntimeConfigEnvironment(const RuntimeConfig& config,
           "NIGHTCAP_OVERLAY_KEYS_MOUSE",
           std::string(NameFor(kOverlayKeyMouse, config.overlay().keys_mouse)),
           error) &&
+      SetEnvironmentValue("NIGHTCAP_OVERLAY_KEYS_DEVICE",
+                          std::string(NameFor(kOverlayKeyDevices,
+                                              config.overlay().keys_device)),
+                          error) &&
+      SetEnvironmentValue("NIGHTCAP_OVERLAY_KEYS_CONTROLLER",
+                          std::string(NameFor(kOverlayKeyControllers,
+                                              config.overlay().keys_controller)),
+                          error) &&
       SetEnvironmentValue("MOCKTAIL_WIN_WIDTH",
                           std::to_string(config.window().width), error) &&
       SetEnvironmentValue("MOCKTAIL_WIN_HEIGHT",
@@ -1486,6 +1499,9 @@ bool ExportRuntimeConfigEnvironment(const RuntimeConfig& config,
       SetEnvironmentValue("MOCKTAIL_RAW_MOUSE",
                           config.input_capabilities().raw_mouse ? "on" : "off",
                           error) &&
+      SetEnvironmentValue(
+          "NIGHTCAP_ANTI_AFK",
+          config.input_capabilities().anti_afk ? "on" : "off", error) &&
       SetEnvironmentValue(
           "MOCKTAIL_SYSTEM_CURSOR",
           config.input_capabilities().system_cursor ? "on" : "off", error) &&

@@ -98,6 +98,34 @@ image { -gtk-icon-weight: 700; }
 .navigation-sidebar > row:selected {
   background-color: var(--accent-bg-color); color: #ffffff;
 }
+/* The main sidebar: only the hovered and the open page are dressed up. The
+   icon's tile is padding cancelled by margin, so idle rows don't move. */
+.main-sidebar > row {
+  min-height: 40px; margin: 1px 8px; padding: 0 12px; border-radius: 12px;
+  transition: background-color 140ms, box-shadow 140ms;
+}
+.main-sidebar > row image {
+  padding: 6px; margin: -6px; border-radius: 9px;
+  transition: background-color 140ms, box-shadow 200ms;
+}
+.main-sidebar > row label { transition: transform 140ms; }
+.main-sidebar > row:hover {
+  background-color: alpha(@window_fg_color, 0.05);
+}
+.main-sidebar > row:hover image {
+  background-color: color-mix(in srgb, var(--accent-bg-color) 35%, transparent);
+}
+.main-sidebar > row:hover label { transform: translateX(3px); }
+.main-sidebar > row:selected {
+  background-color: color-mix(in srgb, var(--accent-bg-color) 22%, transparent);
+  box-shadow: inset 0 0 0 1px
+      color-mix(in srgb, var(--accent-bg-color) 60%, transparent);
+  color: #ffffff; font-weight: 700;
+}
+.main-sidebar > row:selected image {
+  background-color: var(--accent-bg-color);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--accent-bg-color) 45%, transparent);
+}
 /* Every card: one fill, one edge, one radius. */
 list.boxed-list, .card, .shelf-empty {
   box-shadow: inset 0 0 0 1px alpha(@window_fg_color, 0.07);
@@ -121,9 +149,17 @@ list.boxed-list, .card, .shelf-empty {
   border-radius: 99px; padding: 2px 12px; font-size: smaller;
   background-color: rgba(255, 255, 255, 0.07);
 }
-.sidebar-title {
-  font-size: 1.15em; text-shadow: 0 1px 2px alpha(black, 0.35); padding-left: 0;
+/* The brand fills the sidebar's header, edge to edge, on the sidebar's own fill. */
+headerbar.brand-bar > windowhandle > box { padding: 0; }
+headerbar button.brand {
+  margin: 0; padding: 8px 12px 8px 9px; min-height: 0; border-radius: 0;
+  background: none; box-shadow: none;
 }
+headerbar button.brand:hover {
+  background-color: alpha(@window_fg_color, 0.09);
+}
+.brand-name { font-size: 1.2em; font-weight: 800; }
+.brand-edition { font-size: 0.8em; color: alpha(@window_fg_color, 0.6); }
 .sidebar-logo { -gtk-icon-shadow: 0 1px 2px alpha(black, 0.35); }
 .notice-bar {
   min-height: 54px; padding-right: 6px; background-color: var(--window-bg-color);
@@ -285,6 +321,12 @@ struct SettingsWindow {
   AdwNavigationSplitView* split = nullptr;
   AdwNavigationPage* content_page = nullptr;
   GtkStack* stack = nullptr;
+  // Started with `--tray`, beside a game the launcher did not start.
+  bool start_in_tray = false;
+  GtkWidget* fflags_page = nullptr;
+  GtkListBoxRow* fflags_row = nullptr;
+  // The page asked for while the FFlags page had unsaved changes.
+  GtkListBoxRow* leaving_to = nullptr;
   AdwToastOverlay* toasts = nullptr;
   AdwToast* last_toast = nullptr;
   std::vector<std::string> output_devices;
@@ -1199,7 +1241,7 @@ void AskAboutLinks(SettingsWindow* window) {
   AdwDialog* question = nightcap::ui::NewAlertDialog(
       "Open Roblox links in Nightcap?",
       "Play buttons and server links on the Roblox website will open "
-      "Nightcap. You can change this later in Settings > Advanced.",
+      "Nightcap. You can change this later in Settings > Launcher.",
       "later", "Not Now", "use", "Use Nightcap", ADW_RESPONSE_SUGGESTED, "use");
   g_signal_connect(question, "response", G_CALLBACK(OnLinksQuestionResponse),
                    window);
@@ -1459,21 +1501,11 @@ void OpenFFlagsTextEditor(SettingsWindow* window, GtkWidget* parent,
   gtk_widget_grab_focus(view);
 }
 
-void OnFFlagsActivated(AdwActionRow*, gpointer user_data) {
-  auto* window = static_cast<SettingsWindow*>(user_data);
-  std::string error;
-  if (!window->fflags.Load(&error)) {
-    ShowError(window, error);
-    return;
-  }
+mocktail::ui::FFlagEditorHost FFlagsHost(SettingsWindow* window) {
   mocktail::ui::FFlagEditorHost host;
-  host.parent = window->widget;
   host.fflags = &window->fflags;
   host.presets_file =
       window->fflags.file().parent_path() / "fflags-presets.json";
-  host.show_error = [window](const std::string& message) {
-    ShowError(window, message);
-  };
   host.saved = [window] {
     // Undo cannot take back a save of fflags.json.
     window->document.ForgetUndo();
@@ -1484,7 +1516,7 @@ void OnFFlagsActivated(AdwActionRow*, gpointer user_data) {
                                std::function<void()> done) {
     OpenFFlagsTextEditor(window, parent, text, std::move(done));
   };
-  mocktail::ui::PresentFFlagEditor(host);
+  return host;
 }
 
 void OnFolderOpened(GObject* source, GAsyncResult* result,
@@ -2129,7 +2161,7 @@ void OnUpdateStripClicked(AdwBanner*, gpointer user_data) {
       StartNightcapJob(window, NightcapJob::kInstall);
       break;
     case nightcap::ui::UpdateStripAction::kNightcapHowTo:
-      OpenPage(window, "about");
+      OpenPage(window, "system");
       break;
     case nightcap::ui::UpdateStripAction::kNone:
       break;
@@ -2353,14 +2385,8 @@ void AddRow(SettingsWindow* window, GtkWidget* container,
           [&row](const std::string& key) { Apply(&row, key); });
       adw_action_row_add_suffix(ADW_ACTION_ROW(row.widget), row.recorder);
       break;
-    case SettingKind::kEditor:
+    case SettingKind::kEditor:  // the FFlags page builds itself
       row.widget = adw_action_row_new();
-      adw_action_row_add_suffix(
-          ADW_ACTION_ROW(row.widget),
-          gtk_image_new_from_icon_name("nightcap-go-next-symbolic"));
-      gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(row.widget), TRUE);
-      g_signal_connect(row.widget, "activated",
-                       G_CALLBACK(OnFFlagsActivated), window);
       break;
     case SettingKind::kFolder:
       row.widget = adw_action_row_new();
@@ -2596,17 +2622,45 @@ void SetSidebarHeader(GtkListBoxRow* row, GtkListBoxRow* before,
   gtk_widget_add_css_class(label, "caption-heading");
   gtk_widget_add_css_class(label, "dim-label");
   gtk_widget_set_margin_start(label, 14);
-  gtk_widget_set_margin_top(label, before == nullptr ? 6 : 18);
+  gtk_widget_set_margin_top(label, before == nullptr ? 6 : 14);
   gtk_widget_set_margin_bottom(label, 6);
   gtk_list_box_row_set_header(row, label);
 }
 
-void OnPageSelected(GtkListBox*, GtkListBoxRow* row, gpointer user_data) {
+void OnLeaveFFlagsResponse(AdwAlertDialog*, const char* response,
+                           gpointer user_data) {
+  auto* window = static_cast<SettingsWindow*>(user_data);
+  GtkListBoxRow* target = std::exchange(window->leaving_to, nullptr);
+  if (g_strcmp0(response, "discard") != 0 || target == nullptr) return;
+  mocktail::ui::DiscardFFlagsChanges(window->fflags_page);
+  gtk_list_box_select_row(GTK_LIST_BOX(gtk_widget_get_parent(GTK_WIDGET(target))),
+                          target);
+}
+
+void OnPageSelected(GtkListBox* list, GtkListBoxRow* row, gpointer user_data) {
   auto* window = static_cast<SettingsWindow*>(user_data);
   if (row == nullptr) {
     return;
   }
   const SidebarEntry& page = PageOf(*window, row);
+  if (Text(page.name) == "fflags") {
+    window->fflags_row = row;
+  } else if (window->fflags_page != nullptr &&
+             gtk_stack_get_visible_child(window->stack) ==
+                 window->fflags_page &&
+             mocktail::ui::FFlagsPageDirty(window->fflags_page)) {
+    // Stay on FFlags until the answer.
+    window->leaving_to = row;
+    gtk_list_box_select_row(list, window->fflags_row);
+    AdwDialog* question = nightcap::ui::NewAlertDialog(
+        "Discard changes?", "Your changes to your flags are not saved.",
+        "keep", "Keep Editing", "discard", "Discard", ADW_RESPONSE_DESTRUCTIVE,
+        "keep");
+    g_signal_connect(question, "response", G_CALLBACK(OnLeaveFFlagsResponse),
+                     window);
+    adw_dialog_present(question, window->widget);
+    return;
+  }
   gtk_stack_set_visible_child_name(window->stack, Text(page.name).c_str());
   adw_navigation_page_set_title(window->content_page,
                                 Text(page.title).c_str());
@@ -2651,30 +2705,40 @@ GtkWidget* NewLogo(int size, const char* css_class) {
 }
 
 GtkWidget* BuildSidebarTitle() {
-  // The artwork has clear space around it, so the gap to the name is small.
-  GtkWidget* box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
-  if (GtkWidget* image = NewLogo(28, "sidebar-logo")) {
-    // Puts the artwork's left corner on the sidebar icons' left edge.
-    gtk_widget_set_margin_start(image, 10);
+  GtkWidget* box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+  if (GtkWidget* image = NewLogo(40, "sidebar-logo")) {
     gtk_box_append(GTK_BOX(box), image);
   }
   GtkWidget* label = gtk_label_new("Nightcap");
-  gtk_widget_add_css_class(label, "title");
-  gtk_widget_add_css_class(label, "sidebar-title");
+  gtk_widget_add_css_class(label, "brand-name");
   gtk_label_set_xalign(GTK_LABEL(label), 0);
   // Tells this app apart from the Mac edition.
-  GtkWidget* edition = gtk_label_new("Android edition");
-  gtk_widget_add_css_class(edition, "caption");
-  gtk_widget_add_css_class(edition, "dim-label");
+  GtkWidget* edition = gtk_label_new(
+      ("Android edition · " +
+       mocktail::runtime::CurrentSessionBuildInformation().version)
+          .c_str());
+  gtk_widget_add_css_class(edition, "brand-edition");
   gtk_label_set_xalign(GTK_LABEL(edition), 0);
+  gtk_label_set_ellipsize(GTK_LABEL(edition), PANGO_ELLIPSIZE_END);
   GtkWidget* text = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
   gtk_widget_set_valign(text, GTK_ALIGN_CENTER);
-  // Replaces the header-bar title padding, which the caption doesn't get.
-  gtk_widget_set_margin_start(text, 12);
+  gtk_widget_set_hexpand(text, TRUE);
   gtk_box_append(GTK_BOX(text), label);
   gtk_box_append(GTK_BOX(text), edition);
   gtk_box_append(GTK_BOX(box), text);
-  return box;
+  GtkWidget* chevron =
+      gtk_image_new_from_icon_name("nightcap-go-next-symbolic");
+  gtk_widget_add_css_class(chevron, "dim-label");
+  gtk_box_append(GTK_BOX(box), chevron);
+  GtkWidget* card = gtk_button_new();
+  gtk_button_set_child(GTK_BUTTON(card), box);
+  gtk_widget_add_css_class(card, "brand");
+  gtk_widget_set_hexpand(card, TRUE);
+  gtk_widget_set_tooltip_text(card, "About Nightcap and its updates");
+  SetAccessibleLabel(card, "About Nightcap");
+  gtk_widget_set_cursor_from_name(card, "pointer");
+  gtk_widget_set_focus_on_click(card, FALSE);
+  return card;
 }
 
 void OnVersionPillClicked(GtkButton*, gpointer user_data) {
@@ -2712,19 +2776,24 @@ GtkWidget* BuildSidebar(SettingsWindow* window) {
   GtkWidget* list = gtk_list_box_new();
   window->sidebar = GTK_LIST_BOX(list);
   gtk_widget_add_css_class(list, "navigation-sidebar");
+  gtk_widget_add_css_class(list, "main-sidebar");
   gtk_list_box_set_selection_mode(GTK_LIST_BOX(list), GTK_SELECTION_BROWSE);
   gtk_list_box_set_header_func(GTK_LIST_BOX(list), SetSidebarHeader, window,
                                nullptr);
   for (const SidebarEntry& page : SidebarEntries()) {
     GtkWidget* box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
-    gtk_box_append(GTK_BOX(box),
-                   gtk_image_new_from_icon_name(Text(page.icon_name).c_str()));
+    GtkWidget* icon =
+        gtk_image_new_from_icon_name(Text(page.icon_name).c_str());
+    // Centred, so its tile stays square.
+    gtk_widget_set_valign(icon, GTK_ALIGN_CENTER);
+    gtk_box_append(GTK_BOX(box), icon);
     GtkWidget* label = gtk_label_new(Text(page.title).c_str());
     gtk_label_set_xalign(GTK_LABEL(label), 0);
     gtk_widget_set_hexpand(label, TRUE);
     gtk_box_append(GTK_BOX(box), label);
     gtk_list_box_append(GTK_LIST_BOX(list), box);
     SetAccessibleLabel(gtk_widget_get_parent(box), Text(page.title));
+    gtk_widget_set_cursor_from_name(gtk_widget_get_parent(box), "pointer");
   }
   SetAccessibleLabel(list, "Settings pages");
   g_signal_connect(list, "row-selected", G_CALLBACK(OnPageSelected), window);
@@ -2736,16 +2805,17 @@ GtkWidget* BuildSidebar(SettingsWindow* window) {
                                  GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
   gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scrolled), list);
 
-  // The artwork and name sit at the left, in line with the rows below.
+  // The header is the brand itself, the sidebar's full width.
   GtkWidget* header = adw_header_bar_new();
-  adw_header_bar_set_show_title(ADW_HEADER_BAR(header), FALSE);
   const std::string layout = DecorationLayoutWithoutIcon();
   if (!layout.empty()) {
     adw_header_bar_set_decoration_layout(ADW_HEADER_BAR(header), layout.c_str());
   }
   GtkWidget* title = BuildSidebarTitle();
-  gtk_widget_set_margin_start(title, 4);
-  adw_header_bar_pack_start(ADW_HEADER_BAR(header), title);
+  g_signal_connect(title, "clicked", G_CALLBACK(OnVersionPillClicked), window);
+  // As the title widget it stretches to the sidebar's width.
+  adw_header_bar_set_title_widget(ADW_HEADER_BAR(header), title);
+  gtk_widget_add_css_class(header, "brand-bar");
   GtkWidget* toolbar = adw_toolbar_view_new();
   adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(toolbar), header);
   adw_toolbar_view_set_content(ADW_TOOLBAR_VIEW(toolbar), scrolled);
@@ -3313,6 +3383,11 @@ GtkWidget* BuildPages(SettingsWindow* window) {
                           "plugins");
       continue;
     }
+    if (page.name == "fflags") {
+      window->fflags_page = mocktail::ui::BuildFFlagsPage(FFlagsHost(window));
+      gtk_stack_add_named(GTK_STACK(stack), window->fflags_page, "fflags");
+      continue;
+    }
     // A clamp of our own instead of AdwPreferencesPage, whose fixed 600 px
     // clamp leaves wide empty gutters.
     GtkWidget* groups = gtk_box_new(GTK_ORIENTATION_VERTICAL, 24);
@@ -3329,9 +3404,6 @@ GtkWidget* BuildPages(SettingsWindow* window) {
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(page_widget),
                                    GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(page_widget), clamp);
-    if (page.name == "about") {
-      gtk_box_append(GTK_BOX(groups), BuildAboutHero(*window));
-    }
     for (const SettingsGroup& group : page.groups) {
       GtkWidget* group_widget = adw_preferences_group_new();
       adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(group_widget),
@@ -3376,7 +3448,8 @@ GtkWidget* BuildPages(SettingsWindow* window) {
       }
       gtk_box_append(GTK_BOX(groups), group_widget);
     }
-    if (page.name == "about") {
+    if (page.name == "system") {
+      gtk_box_append(GTK_BOX(groups), BuildAboutHero(*window));
       gtk_box_append(GTK_BOX(groups), BuildLinksGroup(window));
       gtk_box_append(GTK_BOX(groups), BuildAboutGroup(window));
     }
@@ -3497,7 +3570,8 @@ void OnDiscardTextResponse(AdwAlertDialog*, const char* response,
   }
 }
 
-// Closing asks first while a text row holds text that is not applied.
+// Closing asks first while a text row or the FFlags page holds changes that
+// are not applied.
 gboolean OnCloseRequest(GtkWindow*, gpointer user_data) {
   auto* window = static_cast<SettingsWindow*>(user_data);
   SaveStepped(window);
@@ -3508,12 +3582,16 @@ gboolean OnCloseRequest(GtkWindow*, gpointer user_data) {
       break;
     }
   }
-  if (edited == nullptr) {
+  const bool flags = window->fflags_page != nullptr &&
+                     mocktail::ui::FFlagsPageDirty(window->fflags_page);
+  if (edited == nullptr && !flags) {
     return FALSE;
   }
-  const std::string body = "The text typed into \"" +
-                           Text(edited->setting->title) +
-                           "\" is not applied.";
+  const std::string body =
+      edited != nullptr ? "The text typed into \"" +
+                              Text(edited->setting->title) +
+                              "\" is not applied."
+                        : "Your changes to your flags are not saved.";
   AdwDialog* question = nightcap::ui::NewAlertDialog(
       "Discard changes?", body.c_str(), "keep", "Keep Editing", "discard",
       "Discard", ADW_RESPONSE_DESTRUCTIVE, "keep");
@@ -3612,6 +3690,20 @@ void OnActivate(GtkApplication* application, gpointer user_data) {
 
   adw_application_window_set_content(ADW_APPLICATION_WINDOW(window_widget),
                                      content);
+  if (window->start_in_tray) {
+    if (loaded) {
+      HideLauncher(window);
+    }
+    // Without a tray there is nothing to leave running.
+    if (window->tray == nullptr) {
+      gtk_window_destroy(GTK_WINDOW(window_widget));
+      return;
+    }
+    window->launched = true;
+    window->game.Launched(std::chrono::steady_clock::now());
+    FollowGame(window);
+    return;
+  }
   gtk_window_present(GTK_WINDOW(window_widget));
   if (loaded && nightcap::ui::ShouldAskAboutLinks(window->links_marker)) {
     AskAboutLinks(window);
@@ -3764,6 +3856,10 @@ int main(int argc, char* argv[]) {
       mocktail::runtime::CurrentSessionBuildInformation().version;
   // `mocktail` passes these; GApplication must not see them.
   int options = 1;
+  if (argc >= 2 && std::string_view(argv[1]) == "--tray") {
+    window.start_in_tray = true;
+    ++options;
+  }
   if (argc >= 2 && std::string_view(argv[1]) == kGameCrashedOption) {
     window.reopened_after_crash = true;
     ++options;
@@ -3778,7 +3874,8 @@ int main(int argc, char* argv[]) {
     window.game_options.assign(argv + options + 1, argv + argc);
   }
 
-  if (!window.start_on_settings && !window.instance_lock.empty()) {
+  if (!window.start_on_settings && !window.start_in_tray &&
+      !window.instance_lock.empty()) {
     const std::string token = EnvText("XDG_ACTIVATION_TOKEN");
     if (nightcap::ui::RaiseFromTray(
             TrayBusName(window.instance_lock),
@@ -3792,6 +3889,12 @@ int main(int argc, char* argv[]) {
   if (!window.instance_lock.empty()) {
     open_launcher.emplace(mocktail::runtime::SingleInstanceLock::Acquire(
         window.instance_lock.string() + kOpenLauncherSuffix));
+  }
+  // An open launcher already follows the game.
+  if (window.start_in_tray && open_launcher &&
+      open_launcher->status() ==
+          mocktail::runtime::SingleInstanceLock::Status::kAlreadyRunning) {
+    return EXIT_SUCCESS;
   }
 
   // The application ID matches the desktop entry so the window gets

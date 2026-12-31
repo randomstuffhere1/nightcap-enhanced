@@ -9,6 +9,7 @@
 #include <string_view>
 #include <vector>
 
+#include "overlay/input/feed.h"
 #include "overlay/input/style.h"
 #include "runtime/device_profile.h"
 #include "runtime/environment.h"
@@ -69,6 +70,7 @@ struct InputCapabilityConfig {
   // surface units. The two differ only when the desktop display scale and the
   // window's pixel density disagree, as under fractional scaling.
   bool raw_mouse = false;
+  bool anti_afk = false;
   // Show the desktop theme's arrow, hand and text cursors in place of the
   // stock ones Roblox draws.
   bool system_cursor = false;
@@ -127,6 +129,9 @@ struct OverlayConfig {
       nightcap::overlay::KeyPreset::kAction;
   nightcap::overlay::MouseParts keys_mouse =
       nightcap::overlay::MouseParts::kMovement;
+  nightcap::overlay::Device keys_device = nightcap::overlay::Device::kAuto;
+  nightcap::overlay::Controller keys_controller =
+      nightcap::overlay::Controller::kAuto;
   int edit_key = 65;  // F8, as runtime/bindable_keys.h numbers it; 0 is none
   bool valid = true;
 };
@@ -152,6 +157,16 @@ inline constexpr ConfigName<nightcap::overlay::MouseParts> kOverlayKeyMouse[] =
     {{nightcap::overlay::MouseParts::kOff, "off"},
      {nightcap::overlay::MouseParts::kClicks, "clicks"},
      {nightcap::overlay::MouseParts::kMovement, "movement"}};
+
+inline constexpr ConfigName<nightcap::overlay::Device> kOverlayKeyDevices[] = {
+    {nightcap::overlay::Device::kAuto, "auto"},
+    {nightcap::overlay::Device::kKeys, "keys"},
+    {nightcap::overlay::Device::kController, "controller"}};
+inline constexpr ConfigName<nightcap::overlay::Controller>
+    kOverlayKeyControllers[] = {
+        {nightcap::overlay::Controller::kAuto, "auto"},
+        {nightcap::overlay::Controller::kXbox, "xbox"},
+        {nightcap::overlay::Controller::kPlayStation, "playstation"}};
 
 template <typename Value, std::size_t kCount>
 std::optional<Value> ValueNamed(const ConfigName<Value> (&names)[kCount],
@@ -248,6 +263,8 @@ class RuntimeConfig {
   int server_history() const { return server_history_; }
   // Skips the launcher and starts the game.
   bool open_game_directly() const { return open_game_directly_; }
+  // The launcher's "After pressing Play" is "Minimize to tray".
+  bool minimizes_after_play() const { return minimizes_after_play_; }
   bool use_libsecret() const { return use_libsecret_; }
   const std::filesystem::path& roblox_library_path() const {
     return roblox_library_path_;
@@ -358,6 +375,7 @@ class RuntimeConfig {
   bool vr_valid_ = true;
   int server_history_ = nightcap::session::kServerHistoryDefault;
   bool open_game_directly_ = false;
+  bool minimizes_after_play_ = false;
   bool use_libsecret_ = false;
   std::filesystem::path roblox_library_path_ = "rbx_bin/libroblox.so";
   GraphicsBackend graphics_backend_ = GraphicsBackend::kVulkan;

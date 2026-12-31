@@ -9,7 +9,7 @@
 
 cmake_minimum_required(VERSION 3.20)
 project(Mocktail
-  VERSION 0.7.3
+  VERSION 0.7.4
   DESCRIPTION "Android Roblox compatibility runtime for Linux"
   LANGUAGES CXX
 )
@@ -790,6 +790,7 @@ endforeach()
 add_library(nightcap_overlay STATIC
   src/overlay/border.cc
   src/overlay/canvas.cc
+  src/overlay/path.cc
   src/overlay/editor.cc
   src/overlay/grid.cc
   src/overlay/layer_plan.cc
@@ -805,6 +806,8 @@ add_library(nightcap_overlay STATIC
   src/overlay/input/keys.cc
   src/overlay/input/keys_overlay.cc
   src/overlay/input/motion.cc
+  src/overlay/input/pad_input.cc
+  src/overlay/input/pad_picture.cc
   src/overlay/input/picture.cc
 )
 target_include_directories(nightcap_overlay PUBLIC include)
