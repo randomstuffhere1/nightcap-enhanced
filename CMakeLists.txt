@@ -534,6 +534,7 @@ add_library(mocktail_failure_dialog_runtime STATIC
   src/runtime/failure_dialog.cc
   src/runtime/failure_reason.cc
   src/runtime/helper_program.cc
+  src/runtime/instance_lock_holder.cc
   src/runtime/settings_launcher.cc
 )
 add_library(Mocktail::FailureDialog ALIAS mocktail_failure_dialog_runtime)
